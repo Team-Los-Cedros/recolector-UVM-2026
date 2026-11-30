@@ -108,6 +108,7 @@ def main():
     video.add_argument("--camara", default=os.environ.get("WRO_CAMARA_EXTERNA", "1080P Web Camera"),
                        help="Nombre DirectShow de la cámara externa en modo ronda")
     video.add_argument("--sin-video", action="store_true", help="Ronda sin grabación externa")
+    parser.add_argument("--sin-gyro", action="store_true", help="Ejecutar ronda solo con encoders (sin giroscopio)")
     args = parser.parse_args()
     if args.host and args.host.startswith("-"):
         parser.error("Host no válido")
@@ -136,7 +137,7 @@ def main():
                host,"python3 -u "+remote]
     if args.modo == "ronda":
         command[1:1] = ["-L", "127.0.0.1:18081:127.0.0.1:8082"]
-        command[-1] += " --ronda"
+        command[-1] += " --ronda" + (" --sin-gyro" if args.sin_gyro else "")
         return run_round(command, host, BASE / ("ronda-" + stamp),
                          None if args.sin_video else args.camara)
     BASE.mkdir(parents=True, exist_ok=True)

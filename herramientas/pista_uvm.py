@@ -172,6 +172,10 @@ class Session:
         self.round_active = False
         self.tcs_streaming = False
         self.monitor = None
+        self.frame_provider = None
+        self.hw_latch_supported = False
+        self.hw_primitives_supported = False
+        self.use_gyro = True
         self.camera_host = "127.0.0.1"
         self.camera_port = 8080
         self._log_fp = None
@@ -242,13 +246,21 @@ class Session:
             line = self.port.readline().decode(errors="replace").strip()
             if line:
                 lines.append(line)
+                if line.startswith("# Paro enclavado:"):
+                    self.hw_latch_supported = True
+                    self.hw_primitives_supported = True
                 if floor_pair and line.startswith(("TCS IZQ ", "TCS DER ")):
                     sides.add(line[4:7])
                     if len(sides) == 2:
                         break
                 if self.round_active and ((cmd == "p" and line == "# PARADO")
                                           or (cmd == "estado" and line.startswith("# Garra: SLOT3"))
-                                          or (cmd == "u" and line.startswith("# Ultrasonico (P7):"))):
+                                          or (cmd == "u" and line.startswith("# Ultrasonico (P7):"))
+                                          or (cmd == "ba" and line in ("# BOTON ARMADO", "# BOTON ESPERA SOLTAR"))
+                                          or (cmd == "bd" and line in ("# BOTON DESARMADO", "# PARO ENCLAVADO"))
+                                          or (cmd.startswith("ge ") and (line.startswith("# GIRO ") or line == "# PARO ENCLAVADO"))
+                                          or (cmd.startswith("me ") and (line.startswith("# RECTO ") or line == "# PARO ENCLAVADO"))
+                                          or line in ("# PARO BOTON", "# PARO ENCLAVADO")):
                     break
         self.log("RX", "\n".join(lines))
         if self.autonomous:
@@ -472,11 +484,13 @@ class Session:
             self.free, self.speed, self.reserve, self.coast = free,speed,reserve,coast
         elif cmd in ("auto", "ronda"):
             if cmd == "ronda":
-                if values not in ([], ["boton"]):
-                    raise ValueError("Usa ronda o ronda boton.")
-                from ronda_uvm import Round
-                trial = Round(self, self.monitor)
+                if not set(values).issubset({"boton", "sin_gyro"}):
+                    raise ValueError("Usa ronda, ronda boton o ronda boton sin_gyro.")
+                from ronda_uvm import ButtonStop, Round
+                use_gyro = self.use_gyro and ("sin_gyro" not in values)
+                trial = Round(self, self.monitor, use_gyro=use_gyro)
             else:
+                ButtonStop = ()
                 trial = StraightTrial(self, values)
             if self.port is None:
                 self.log(cmd + " demo", "Parámetros válidos. El ciclo simulado se prueba con unittest.")
@@ -484,10 +498,14 @@ class Session:
                 self.autonomous = True
                 self.round_active = cmd == "ronda"
                 abort = None
+                stopped_by_button = False
                 try:
-                    if cmd == "ronda" and values == ["boton"]:
+                    if cmd == "ronda" and "boton" in values:
                         trial.wait_button()
                     trial.run()
+                except ButtonStop as exc:
+                    stopped_by_button = True
+                    abort = str(exc)
                 except (ValueError, OSError, RuntimeError, KeyError) as exc:
                     abort = str(exc)
                 finally:
@@ -498,6 +516,9 @@ class Session:
                     self.flush_log(sync=True, close=True)
                     if "# PARADO" not in self.send("p"):
                         raise RuntimeError("Parada sin confirmación. Comprueba el robot físicamente.")
+                if stopped_by_button:
+                    self.log("ronda parada botón", abort)
+                    return True
                 if abort is not None:
                     self.log(cmd + " abortado", abort)
                     return False
@@ -744,8 +765,9 @@ def stop_process(proc):
             proc.wait()
 
 
-def practice(folder, demo, *, ronda=False):
+def practice(folder, demo, *, ronda=False, use_gyro=True):
     s = Session(folder)
+    s.use_gyro = bool(use_gyro)
     with ExitStack() as stack:
         stack.callback(s.close)
         if demo:
@@ -764,10 +786,11 @@ def practice(folder, demo, *, ronda=False):
                 device = "/dev/ttyUSB0"
             if not Path(device).exists():
                 raise RuntimeError("MegaPi USB ausente")
-            active = subprocess.run(["systemctl","is-active","--quiet","wro-vision"]).returncode == 0
-            if active:
-                stack.callback(subprocess.run, ["sudo","-n","systemctl","start","wro-vision"], check=True)
-                subprocess.run(["sudo","-n","systemctl","stop","wro-vision"], check=True)
+            for svc in ("uvm-ronda", "wro-vision"):
+                active = subprocess.run(["systemctl","is-active","--quiet",svc]).returncode == 0
+                if active:
+                    stack.callback(subprocess.run, ["sudo","-n","systemctl","start",svc], check=True)
+                    subprocess.run(["sudo","-n","systemctl","stop",svc], check=True)
             if ronda:
                 s.log("respaldo", "Ronda rápida: se guardan las lecturas de estado y cal.")
             elif shutil.which("avrdude"):
@@ -856,6 +879,7 @@ def main():
     args.add_argument("--demo",action="store_true")
     args.add_argument("--destino",type=Path)
     args.add_argument("--ronda",action="store_true",help="Ejecutar una ronda con el botón físico y salir")
+    args.add_argument("--sin-gyro",action="store_true",help="Deshabilitar giroscopio y usar solo encoders")
     options = args.parse_args()
     root = options.destino or (Path.cwd()/"sesiones/demo" if options.demo else Path.home()/"pista-uvm/sesiones")
     folder = root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -876,7 +900,7 @@ def main():
 
         threading.Thread(target=wait_for_disconnect, daemon=True).start()
     try:
-        return practice(folder,options.demo,ronda=options.ronda)
+        return practice(folder,options.demo,ronda=options.ronda,use_gyro=not options.sin_gyro)
     except KeyboardInterrupt:
         print("Sesión interrumpida.", flush=True)
         return 130

@@ -463,6 +463,18 @@ void isr_encoder2() { if (PIND & _BV(PD7)) Encoder_2.pulsePosPlus(); else Encode
 uint32_t tFinMotores = 0;
 bool motoresActivos = false;
 
+// Calibracion fisica UVM (reutilizando primitivas de encoder del codigo nacional).
+#define TRIM_MOTOR_IZQ       0.938f
+#define ENC_DIF_90_GRADOS    634.0f
+#define GIRO_PWM_MIN         44
+#define GIRO_K_DECEL         22.0f
+#define GIRO_PWM_SUBIDA      8
+#define RECTO_PWM_MIN        46
+#define RECTO_K_DECEL        14.0f
+#define RECTO_PWM_SUBIDA     6
+#define RECTO_ENC_KP         1.2f
+#define ATASCO_MS            1400UL
+
 // Positivo = hacia delante en las dos ruedas (el derecho va invertido de fabrica).
 // Grados de rueda leidos directamente del contador de pulsos (8 pulsos x 46:1).
 // getCurPos() de la libreria solo se actualiza si se llama Encoder.loop().
@@ -655,6 +667,364 @@ void imprimirFlujo()
 }
 
 // ============================================================================
+//  BOTON DE RONDA Y PARO ENCLAVADO EN MEGAPI (pin 4)
+// ============================================================================
+enum EstadoBoton {
+  B_INACTIVO,
+  B_ESPERA_SOLTAR,
+  B_ESPERA_PULSAR,
+  B_ESPERA_SOLTAR_INICIO,
+  B_ACTIVO,
+  B_PARO_ENCLAVADO
+};
+
+EstadoBoton estadoBoton = B_INACTIVO;
+bool paroEnclavado = false;
+bool botonEstablePulsado = false;
+uint8_t botonCuenta = 0;
+bool botonUltimoCrudo = false;
+uint32_t tMuestraBoton = 0;
+uint32_t tUltSerie = 0;
+
+void pararTodo();
+
+void activarParoEnclavado()
+{
+  pararMotores();
+  garraParar();
+  verTCS = verGyro = verEnc = verUltra = false;
+  paroEnclavado = true;
+  estadoBoton = B_PARO_ENCLAVADO;
+  Serial.println(F("# PARO BOTON"));
+  Serial.println(F("# PARADO"));
+}
+
+void actualizarBoton()
+{
+  uint32_t ahora = millis();
+  if (ahora - tMuestraBoton < 10UL) return;
+  tMuestraBoton = ahora;
+
+  bool crudo = (digitalRead(BOTON_PIN) == LOW);
+  if (crudo == botonUltimoCrudo) {
+    if (botonCuenta < 3) botonCuenta++;
+    if (botonCuenta >= 3) botonEstablePulsado = crudo;
+  } else {
+    botonUltimoCrudo = crudo;
+    botonCuenta = 1;
+  }
+
+  switch (estadoBoton) {
+    case B_INACTIVO:
+      break;
+    case B_ESPERA_SOLTAR:
+      if (!botonEstablePulsado) {
+        paroEnclavado = false;
+        estadoBoton = B_ESPERA_PULSAR;
+        Serial.println(F("# BOTON ARMADO"));
+      }
+      break;
+    case B_ESPERA_PULSAR:
+      if (botonEstablePulsado) {
+        estadoBoton = B_ESPERA_SOLTAR_INICIO;
+      }
+      break;
+    case B_ESPERA_SOLTAR_INICIO:
+      if (!botonEstablePulsado) {
+        paroEnclavado = false;
+        estadoBoton = B_ACTIVO;
+        tUltSerie = ahora;
+        Serial.println(F("# BOTON INICIO"));
+      }
+      break;
+    case B_ACTIVO:
+      if (botonEstablePulsado) {
+        activarParoEnclavado();
+      }
+      break;
+    case B_PARO_ENCLAVADO:
+      // Mantiene motores y garra detenidos mientras el paro siga enclavado.
+      if (motoresActivos) pararMotores();
+      if (estadoGarra != G_QUIETA) garraParar();
+      break;
+  }
+}
+
+void armarBoton()
+{
+  pararMotores();
+  garraParar();
+  verTCS = verGyro = verEnc = verUltra = false;
+  if (digitalRead(BOTON_PIN) == LOW || botonEstablePulsado) {
+    // Exige soltar el boton antes de limpiar el paro o esperar un nuevo inicio.
+    estadoBoton = B_ESPERA_SOLTAR;
+    Serial.println(F("# BOTON ESPERA SOLTAR"));
+  } else {
+    paroEnclavado = false;
+    estadoBoton = B_ESPERA_PULSAR;
+    Serial.println(F("# BOTON ARMADO"));
+  }
+}
+
+void desarmarBoton()
+{
+  if (paroEnclavado && (digitalRead(BOTON_PIN) == LOW || botonEstablePulsado)) {
+    Serial.println(F("# PARO ENCLAVADO"));
+    return;
+  }
+  paroEnclavado = false;
+  estadoBoton = B_INACTIVO;
+  pararTodo();
+  Serial.println(F("# BOTON DESARMADO"));
+}
+
+const __FlashStringHelper *nombreEstadoBoton()
+{
+  switch (estadoBoton) {
+    case B_ESPERA_SOLTAR:
+    case B_ESPERA_PULSAR:
+    case B_ESPERA_SOLTAR_INICIO:
+      return F("ESPERA");
+    case B_ACTIVO:
+      return F("ACTIVO");
+    case B_PARO_ENCLAVADO:
+      return F("PARO");
+    default:
+      return F("INACTIVO");
+  }
+}
+
+// ============================================================================
+//  PRIMITIVAS POR ENCODER (giros y tramos medidos con parada por boton/TCS)
+// ============================================================================
+bool serialPideParar()
+{
+  static char tmp[16];
+  static uint8_t nTmp = 0;
+  while (Serial.available()) {
+    tUltSerie = millis();
+    char ch = Serial.read();
+    if (ch == '\r') continue;
+    if (ch == '\n') {
+      tmp[nTmp] = 0;
+      for (uint8_t i = 0; i < nTmp; i++) tmp[i] = tolower(tmp[i]);
+      bool esParar = (nTmp == 0 || strcmp(tmp, "p") == 0);
+      nTmp = 0;
+      if (esParar) {
+        pararTodo();
+        return true;
+      }
+    } else if (nTmp < sizeof(tmp) - 1) {
+      tmp[nTmp++] = ch;
+    }
+  }
+  return false;
+}
+
+bool revisarInterrupcionMovimiento()
+{
+  actualizarBoton();
+  actualizarGyro();
+  actualizarGarra();
+  if (paroEnclavado) {
+    pararMotores();
+    garraParar();
+    return true;
+  }
+  if (serialPideParar()) {
+    return true;
+  }
+  return false;
+}
+
+// Giro sobre el eje medido por diferencia de encoders (grados > 0 horario/der, < 0 antihorario/izq).
+void girarPorEncoder(float gradosObjetivo, int16_t pwmMax, uint32_t timeoutMs)
+{
+  if (paroEnclavado) {
+    Serial.println(F("# PARO ENCLAVADO"));
+    return;
+  }
+  float meta = fabs(gradosObjetivo);
+  if (meta < 0.5f) {
+    Serial.println(F("# GIRO OK real=0.0 enc_i=0.0 enc_d=0.0 ms=0"));
+    return;
+  }
+  int8_t sentido = (gradosObjetivo > 0.0f) ? 1 : -1;
+  pwmMax = constrain(pwmMax, (int16_t)GIRO_PWM_MIN, (int16_t)180);
+  timeoutMs = constrain(timeoutMs, 200UL, 8000UL);
+
+  const float p0i = gradosRueda(Encoder_1);
+  const float p0d = -gradosRueda(Encoder_2);
+  const uint32_t tIni = millis();
+  uint32_t tProgreso = tIni;
+  uint32_t tCtrl = micros();
+  float mejor = 0.0f;
+  int16_t aplicado = 0;
+  bool abortado = false, porTimeout = false, porAtasco = false;
+
+  for (;;) {
+    if (revisarInterrupcionMovimiento()) { abortado = true; break; }
+    float dI = gradosRueda(Encoder_1) - p0i;
+    float dD = (-gradosRueda(Encoder_2)) - p0d;
+    float giroReal = ((dD - dI) * 90.0f / ENC_DIF_90_GRADOS) * sentido;
+    float falta = meta - giroReal;
+    if (falta <= 0.5f) break;
+    uint32_t ahoraMs = millis();
+    if (ahoraMs - tIni >= timeoutMs) { porTimeout = true; break; }
+    if (giroReal > mejor + 0.6f) { mejor = giroReal; tProgreso = ahoraMs; }
+    else if (ahoraMs - tProgreso >= ATASCO_MS) { porAtasco = true; break; }
+
+    int16_t p = (int16_t)(GIRO_K_DECEL * sqrt(falta));
+    p = constrain(p, (int16_t)GIRO_PWM_MIN, pwmMax);
+    if (p > aplicado + GIRO_PWM_SUBIDA) p = aplicado + GIRO_PWM_SUBIDA;
+    aplicado = p;
+
+    int16_t pwmI = (int16_t)round(-sentido * p * TRIM_MOTOR_IZQ);
+    int16_t pwmD = (int16_t)(sentido * p);
+    motores(pwmI, pwmD);
+    motoresActivos = true;
+    tFinMotores = ahoraMs + 250UL;
+
+    tCtrl += 5000UL;
+    while ((int32_t)(micros() - tCtrl) < 0) {
+      if (revisarInterrupcionMovimiento()) { abortado = true; break; }
+    }
+    if (abortado) break;
+    if ((int32_t)(micros() - tCtrl) > 5000L) tCtrl = micros();
+  }
+
+  pararMotores();
+  uint32_t tAsentar = millis();
+  while (!abortado && millis() - tAsentar < 70UL) {
+    if (revisarInterrupcionMovimiento()) { abortado = true; break; }
+  }
+
+  float dI = gradosRueda(Encoder_1) - p0i;
+  float dD = (-gradosRueda(Encoder_2)) - p0d;
+  float giroFinal = (dD - dI) * 90.0f / ENC_DIF_90_GRADOS;
+  if (abortado) {
+    Serial.print(F("# GIRO PARADO real="));
+  } else if (porTimeout) {
+    Serial.print(F("# GIRO TIMEOUT real="));
+  } else if (porAtasco) {
+    Serial.print(F("# GIRO ATASCADO real="));
+  } else {
+    Serial.print(F("# GIRO OK real="));
+  }
+  Serial.print(giroFinal, 2);
+  Serial.print(F(" enc_i=")); Serial.print(dI, 1);
+  Serial.print(F(" enc_d=")); Serial.print(dD, 1);
+  Serial.print(F(" ms=")); Serial.println(millis() - tIni);
+}
+
+// Avance/retroceso recto medido por encoders (gradosRueda > 0 adelante, < 0 atras).
+void moverRectoEncoder(float gradosObjetivo, int16_t pwmMax, uint32_t timeoutMs)
+{
+  if (paroEnclavado) {
+    Serial.println(F("# PARO ENCLAVADO"));
+    return;
+  }
+  float meta = fabs(gradosObjetivo);
+  if (meta < 2.0f) {
+    Serial.println(F("# RECTO OK real=0.0 enc_i=0.0 enc_d=0.0 ms=0"));
+    return;
+  }
+  int8_t sentido = (gradosObjetivo > 0.0f) ? 1 : -1;
+  pwmMax = constrain(pwmMax, (int16_t)RECTO_PWM_MIN, (int16_t)180);
+  timeoutMs = constrain(timeoutMs, 200UL, 8000UL);
+
+  const float p0i = gradosRueda(Encoder_1);
+  const float p0d = -gradosRueda(Encoder_2);
+  const uint32_t tIni = millis();
+  uint32_t tProgreso = tIni;
+  uint32_t tTcs = tIni;
+  uint32_t tCtrl = micros();
+  float mejor = 0.0f;
+  int16_t aplicado = 0;
+  bool abortado = false, porTimeout = false, porAtasco = false;
+  int8_t bordeLado = -1;
+
+  for (;;) {
+    if (revisarInterrupcionMovimiento()) { abortado = true; break; }
+    float dI = gradosRueda(Encoder_1) - p0i;
+    float dD = (-gradosRueda(Encoder_2)) - p0d;
+    float avI = dI * sentido;
+    float avD = dD * sentido;
+    float avance = 0.5f * (avI + avD);
+    float falta = meta - avance;
+    if (falta <= 2.0f) break;
+
+    uint32_t ahoraMs = millis();
+    if (ahoraMs - tIni >= timeoutMs) { porTimeout = true; break; }
+    if (avance > mejor + 3.0f) { mejor = avance; tProgreso = ahoraMs; }
+    else if (ahoraMs - tProgreso >= ATASCO_MS) { porAtasco = true; break; }
+
+    // Guardia TCS en avance para detenerse de inmediato si pisa negro.
+    if (sentido > 0 && ahoraMs - tTcs >= 40UL) {
+      tTcs = ahoraMs;
+      for (uint8_t s = 0; s < 2; s++) {
+        if (tcs[s].leer()) {
+          float conf = 0.0f;
+          int8_t k = clasificar(s, conf);
+          if (k == C_NEGRO && conf > 2.0f) {
+            bordeLado = (int8_t)s;
+            Serial.print(F("TCS ")); Serial.print(tcs[s].nombre);
+            Serial.print(F(" C=")); Serial.print(tcs[s].c);
+            Serial.print(F(" R=")); Serial.print(tcs[s].r);
+            Serial.print(F(" G=")); Serial.print(tcs[s].g);
+            Serial.print(F(" B=")); Serial.print(tcs[s].b);
+            Serial.print(F(" -> negro (conf ")); Serial.print(conf, 1); Serial.println(')');
+            break;
+          }
+        }
+      }
+      if (bordeLado >= 0) break;
+    }
+
+    int16_t base = (int16_t)(RECTO_K_DECEL * sqrt(falta));
+    base = constrain(base, (int16_t)RECTO_PWM_MIN, pwmMax);
+    if (base > aplicado + RECTO_PWM_SUBIDA) base = aplicado + RECTO_PWM_SUBIDA;
+    aplicado = base;
+
+    // Correccion recta por diferencia de encoders (funciona sin giroscopio).
+    float corr = constrain(RECTO_ENC_KP * (avI - avD), -28.0f, 28.0f);
+    int16_t pwmI = (int16_t)round(sentido * ((float)base - corr) * TRIM_MOTOR_IZQ);
+    int16_t pwmD = (int16_t)round(sentido * ((float)base + corr));
+    motores(pwmI, pwmD);
+    motoresActivos = true;
+    tFinMotores = ahoraMs + 250UL;
+
+    tCtrl += 5000UL;
+    while ((int32_t)(micros() - tCtrl) < 0) {
+      if (revisarInterrupcionMovimiento()) { abortado = true; break; }
+    }
+    if (abortado) break;
+    if ((int32_t)(micros() - tCtrl) > 5000L) tCtrl = micros();
+  }
+
+  pararMotores();
+  float dI = gradosRueda(Encoder_1) - p0i;
+  float dD = (-gradosRueda(Encoder_2)) - p0d;
+  float avFinal = 0.5f * (dI + dD);
+  if (bordeLado >= 0) {
+    Serial.print(F("# RECTO BORDE ")); Serial.print(tcs[bordeLado].nombre);
+    Serial.print(F(" real="));
+  } else if (abortado) {
+    Serial.print(F("# RECTO PARADO real="));
+  } else if (porTimeout) {
+    Serial.print(F("# RECTO TIMEOUT real="));
+  } else if (porAtasco) {
+    Serial.print(F("# RECTO ATASCADO real="));
+  } else {
+    Serial.print(F("# RECTO OK real="));
+  }
+  Serial.print(avFinal, 1);
+  Serial.print(F(" enc_i=")); Serial.print(dI, 1);
+  Serial.print(F(" enc_d=")); Serial.print(dD, 1);
+  Serial.print(F(" ms=")); Serial.println(millis() - tIni);
+}
+
+// ============================================================================
 //  MENU
 // ============================================================================
 void ayuda()
@@ -663,6 +1033,7 @@ void ayuda()
     "\n=== PRUEBA DE COMPONENTES - Recolector UVM 2026 ===\n"
     " estado            estado de todos los componentes\n"
     " p  (o Enter)      PARAR todo (motores, garra y lecturas en vivo)\n"
+    " ba / bd           armar inicio+paro por boton / desarmar modo boton\n"
     "--- Sensores de color ---\n"
     " t                 ver TCS en vivo (valores crudos y color)\n"
     " c <color> [i|d]   calibrar color: blanco amarillo verde rojo azul negro\n"
@@ -677,6 +1048,8 @@ void ayuda()
     " ginv              invertir abrir/cerrar   gport <a|b>  canal del SLOT3\n"
     "--- Movimiento (ROBOT LEVANTADO) ---\n"
     " m <izq> <der> <ms>  mover ruedas (pwm -255..255, + = adelante)\n"
+    " ge <grados> <pwm> [ms]  girar por encoder (+ = horario)\n"
+    " me <grados> <pwm> [ms]  avanzar/retroceder recto por encoder\n"
     " e                 ver encoders en vivo     er  poner a cero\n"
     " y                 ver giroscopio en vivo   yc  recalibrar (quieto)\n"
     " rt / ry / ryf     reiniciar TCS / gyro completo / gyro rapido\n"
@@ -707,6 +1080,10 @@ void estado()
   Serial.print(F(" der=")); Serial.println(-gradosRueda(Encoder_2), 1);
   Serial.print(F("# Boton (pin 4): "));
   Serial.println(digitalRead(BOTON_PIN) == LOW ? F("PULSADO") : F("suelto"));
+  Serial.print(F("# Paro enclavado: "));
+  Serial.print(paroEnclavado ? F("SI") : F("NO"));
+  Serial.print(F("  modo="));
+  Serial.println(nombreEstadoBoton());
   mostrarGarra();
 }
 
@@ -728,6 +1105,8 @@ void pararTodo()
 
 void ejecutar(char *linea)
 {
+  tUltSerie = millis();
+  actualizarBoton();
   char *cmd = strtok(linea, " \t");
   if (!cmd || strcmp(cmd, "p") == 0) { pararTodo(); return; }
   char *a1 = strtok(NULL, " \t");
@@ -736,6 +1115,15 @@ void ejecutar(char *linea)
 
   if      (!strcmp(cmd, "h") || !strcmp(cmd, "?")) ayuda();
   else if (!strcmp(cmd, "estado")) estado();
+  else if (!strcmp(cmd, "ba")) armarBoton();
+  else if (!strcmp(cmd, "bd")) desarmarBoton();
+  // ---- bloqueo por paro enclavado: descarta cualquier orden de movimiento o garra ----
+  else if (paroEnclavado && (!strcmp(cmd, "m") || !strcmp(cmd, "ge") || !strcmp(cmd, "me")
+                             || !strcmp(cmd, "ga") || !strcmp(cmd, "gc") || !strcmp(cmd, "gm"))) {
+    pararMotores();
+    garraParar();
+    Serial.println(F("# PARO ENCLAVADO"));
+  }
   // ---- color ----
   else if (!strcmp(cmd, "t")) verTCS = !verTCS;
   else if (!strcmp(cmd, "c")) {
@@ -791,6 +1179,18 @@ void ejecutar(char *linea)
     motoresActivos = true;
     tFinMotores = millis() + constrain(atol(a3), 0L, 5000L);
   }
+  else if (!strcmp(cmd, "ge") && a1) {
+    float deg = atof(a1);
+    int16_t pwm = a2 ? atoi(a2) : 88;
+    uint32_t ms = a3 ? (uint32_t)atol(a3) : 4000UL;
+    girarPorEncoder(deg, pwm, ms);
+  }
+  else if (!strcmp(cmd, "me") && a1) {
+    float deg = atof(a1);
+    int16_t pwm = a2 ? atoi(a2) : 90;
+    uint32_t ms = a3 ? (uint32_t)atol(a3) : 4000UL;
+    moverRectoEncoder(deg, pwm, ms);
+  }
   else if (!strcmp(cmd, "e")) verEnc = !verEnc;
   else if (!strcmp(cmd, "er")) { Encoder_1.setPulsePos(0); Encoder_2.setPulsePos(0); }
   else if (!strcmp(cmd, "y")) verGyro = !verGyro;
@@ -820,6 +1220,7 @@ uint8_t largo = 0;
 void leerSerie()
 {
   while (Serial.available()) {
+    actualizarBoton();
     char ch = Serial.read();
     if (ch == '\r') continue;
     if (ch == '\n') {
@@ -857,15 +1258,23 @@ void setup()
   cargarConfig();
   iniciarTCS();
   iniciarGyro();
+  tUltSerie = millis();
   Serial.println(F("# LISTO. Escribe h para ver los comandos."));
 }
 
 void loop()
 {
+  actualizarBoton();
   leerSerie();
   actualizarGyro();
   actualizarGarra();
   if (motoresActivos && (int32_t)(millis() - tFinMotores) >= 0) pararMotores();
   if (estadoGarra == G_MANUAL && (int32_t)(millis() - tFinGarra) >= 0) garraParar();
+  // Si se pierde el enlace serie durante la ronda activa, soltar sujecion de garra tras 12 s.
+  if (estadoBoton == B_ACTIVO && estadoGarra == G_SUJETANDO
+      && (millis() - tUltSerie) >= 12000UL) {
+    garraParar();
+    Serial.println(F("# AVISO: enlace serie inactivo, garra liberada"));
+  }
   imprimirFlujo();
 }

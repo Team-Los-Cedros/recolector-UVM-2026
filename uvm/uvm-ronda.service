@@ -1,0 +1,23 @@
+[Unit]
+Description=Ronda Autonoma UVM 2026 (bateria, boton pin 4, camara frontal + MegaPi)
+# Arranca apenas el sistema de archivos local esta montado, SIN esperar red,
+# Wi-Fi, cloud-init ni SSH. Un solo proceso controla /dev/ttyUSB0 y /dev/video0.
+DefaultDependencies=no
+Wants=local-fs.target
+After=local-fs.target
+Conflicts=shutdown.target wro-vision.service
+Before=shutdown.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/WRO-RM-2026
+ExecStart=/usr/bin/python3 -u /home/pi/WRO-RM-2026/herramientas/ronda_autonoma.py
+Restart=always
+RestartSec=2
+Nice=-5
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
