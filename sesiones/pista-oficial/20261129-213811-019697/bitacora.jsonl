@@ -1,0 +1,26 @@
+{"hora": "2026-11-29T21:38:20.170-04:00", "seg": 9.15, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:38:21.193-04:00", "seg": 10.173, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2845  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5561  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=-0.00  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:38:21.210-04:00", "seg": 10.19, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:38:21.640-04:00", "seg": 10.62, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:38:21.645-04:00", "seg": 10.625, "evento": "TX", "dato": "cal"}
+{"hora": "2026-11-29T21:38:22.679-04:00", "seg": 11.659, "evento": "RX", "dato": "# ATIME=0xF6 (24.0 ms)  ganancia=4x\n# IZQ blanco: 0.422 0.337 0.244 C=2854\n# IZQ amarillo: 0.500 0.348 0.154 C=1980\n# IZQ verde: 0.269 0.552 0.227 C=673\n# IZQ rojo: 0.809 0.151 0.143 C=875\n# IZQ azul: 0.349 0.354 0.342 C=520\n# IZQ negro: 0.459 0.326 0.228 C=316\n# DER blanco: 0.342 0.369 0.261 C=4226\n# DER amarillo: 0.422 0.408 0.143 C=2687\n# DER verde: 0.220 0.569 0.187 C=1038\n# DER rojo: 0.719 0.187 0.146 C=953\n# DER azul: 0.248 0.362 0.379 C=1001\n# DER negro: 0.385 0.367 0.236 C=471"}
+{"hora": "2026-11-29T21:38:30.028-04:00", "seg": 19.008, "evento": "visión lista", "dato": "Primer fotograma recibido antes de habilitar la consola."}
+{"hora": "2026-11-29T21:38:30.034-04:00", "seg": 19.014, "evento": "operador", "dato": "estado"}
+{"hora": "2026-11-29T21:38:30.037-04:00", "seg": 19.017, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:38:30.495-04:00", "seg": 19.475, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2842  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5557  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=0.02  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:38:30.499-04:00", "seg": 19.479, "evento": "operador", "dato": "eco"}
+{"hora": "2026-11-29T21:38:30.502-04:00", "seg": 19.483, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:38:30.934-04:00", "seg": 19.914, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:38:30.939-04:00", "seg": 19.919, "evento": "TX", "dato": "uv"}
+{"hora": "2026-11-29T21:38:32.603-04:00", "seg": 21.584, "evento": "RX", "dato": "# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm"}
+{"hora": "2026-11-29T21:38:32.608-04:00", "seg": 21.588, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:38:33.038-04:00", "seg": 22.018, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:38:33.044-04:00", "seg": 22.025, "evento": "eco", "dato": "11 válidos, 0 sin eco/fuera de rango, min/mediana/max cm 5.7/5.7/5.7"}
+{"hora": "2026-11-29T21:38:33.048-04:00", "seg": 22.029, "evento": "operador", "dato": "foto"}
+{"hora": "2026-11-29T21:38:33.108-04:00", "seg": 22.088, "evento": "foto", "dato": "213833-098285.jpg"}
+{"hora": "2026-11-29T21:38:33.112-04:00", "seg": 22.092, "evento": "operador", "dato": "estado"}
+{"hora": "2026-11-29T21:38:33.116-04:00", "seg": 22.096, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:38:33.574-04:00", "seg": 22.554, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2842  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5557  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=0.02  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:38:33.580-04:00", "seg": 22.561, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:38:34.011-04:00", "seg": 22.991, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:38:34.024-04:00", "seg": 23.004, "evento": "fin", "dato": "sesión cerrada"}

@@ -1,0 +1,412 @@
+{
+  "camara": {
+    "indice": 0,
+    "dispositivo": "/dev/v4l/by-id/usb-USB_Camera_USB_Camera_202403071520007-video-index0",
+    "patron_by_id": "/dev/v4l/by-id/*-video-index0",
+    "reintento_s": 1.0,
+    "fallos_para_reabrir": 8,
+    "ancho": 640,
+    "alto": 360,
+    "fps": 30,
+    "fourcc": "MJPG",
+    "buffers": 3,
+    "voltear_180": false,
+    "roi_y": [
+      0.3,
+      1.0
+    ],
+    "auto_exposicion": false,
+    "exposicion_absoluta": 370,
+    "auto_balance_blancos": false,
+    "temperatura_color": 4500,
+    "frecuencia_red_hz": 60,
+    "ganancia": 44,
+    "brillo": 10,
+    "contraste": 30,
+    "saturacion": 60,
+    "gamma": 90,
+    "sharpness": 2,
+    "_nota_fps": "Medido en esta Pi 3B: la camara entrega 20 fps reales a 640x360 MJPG (13.2 ms proc). NO pongas buffers en 1: el driver descarta un frame de cada dos y bajas a 10 fps.",
+    "_nota_roi": "Calibrada para incluir la fila completa de 4 artefactos desde la pose inicial en 16:9 panoramica."
+  },
+  "serial": {
+    "habilitado": true,
+    "puerto": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
+    "patron_by_id": "/dev/serial/by-id/*",
+    "reintento_s": 1.0,
+    "baudios": 115200,
+    "espera_reset_s": 2.5,
+    "evitar_reset_dtr": true,
+    "hz_envio": 20
+  },
+  "web": {
+    "habilitado": true,
+    "puerto": 8080
+  },
+  "telemetria": {
+    "habilitado": true,
+    "guardar_archivo": true,
+    "directorio_logs": "logs"
+  },
+  "geometria": {
+    "_comentario": "cx_garra: columna en pixeles (0..ancho-1) donde queda el centro de la garra. tabla_distancia: pares [y_base_px, distancia_mm] medidos con el objeto a distancias conocidas. AMBOS HAY QUE CALIBRARLOS con calibrar_web.py; los valores de aqui son solo un punto de partida.",
+    "cx_garra": 320,
+    "tabla_distancia": [
+      [
+        345,
+        60
+      ],
+      [
+        300,
+        100
+      ],
+      [
+        262,
+        150
+      ],
+      [
+        232,
+        220
+      ],
+      [
+        210,
+        300
+      ],
+      [
+        192,
+        420
+      ]
+    ]
+  },
+  "deteccion": {
+    "area_min_px": 300,
+    "kernel_morfologia": 3,
+    "relacion_aspecto_max": 4.0,
+    "alto_min_px": 12,
+    "y_base_max_frac": 0.98,
+    "auto_ex_max_px": 220,
+    "zonas_ignoradas": [
+      [
+        0.18,
+        0.7,
+        0.35,
+        1.0
+      ],
+      [
+        0.65,
+        0.7,
+        0.82,
+        1.0
+      ]
+    ],
+    "color_inicial": "AUTO",
+    "modo_inicial": "PAUSA",
+    "_nota_zonas": "Las dos zonas cubren los dedos/servos de la garra en la imagen 640x360. Ajustarlas si cambia la camara o el soporte."
+  },
+  "fila_artefactos": {
+    "roi_y": [
+      0.18,
+      0.68
+    ],
+    "separacion_duplicado_frac": 0.08,
+    "max_slots": 4,
+    "min_slots_validos": 4,
+    "reglas_color": {
+      "NEGRO": {
+        "area_min_px": 450,
+        "alto_min_px": 12,
+        "relacion_aspecto_max": 3.0
+      }
+    }
+  },
+  "destino": {
+    "roi_y": [
+      0.03,
+      0.85
+    ],
+    "area_min_px": 120,
+    "relacion_aspecto_min": 0.45,
+    "relacion_aspecto_max": 2.45,
+    "relleno_min": 0.55,
+    "fraccion_area_maxima_min": 0.3,
+    "marco_blanco_min": 0.0,
+    "margen_marco_frac": 0.45,
+    "blanco_s_max": 70,
+    "blanco_v_min": 120,
+    "tabla_distancia": [
+      [
+        300,
+        70
+      ],
+      [
+        250,
+        110
+      ],
+      [
+        200,
+        170
+      ],
+      [
+        150,
+        280
+      ],
+      [
+        110,
+        430
+      ]
+    ]
+  },
+  "colores_destino": {
+    "_comentario": "La tinta plana de los cuadros es mas oscura que el plastico 3D.",
+    "ROJO": [
+      [
+        1,
+        120,
+        45,
+        37,
+        255,
+        255
+      ],
+      [
+        160,
+        120,
+        45,
+        179,
+        255,
+        255
+      ]
+    ],
+    "VERDE": [
+      [
+        0,
+        10,
+        0,
+        64,
+        255,
+        255
+      ]
+    ],
+    "AZUL": [
+      [
+        107,
+        148,
+        30,
+        147,
+        255,
+        255
+      ]
+    ],
+    "AMARILLO": [
+      [
+        28,
+        173,
+        100,
+        40,
+        255,
+        220
+      ]
+    ],
+    "NEGRO": [
+      [
+        0,
+        0,
+        0,
+        179,
+        255,
+        31
+      ]
+    ]
+  },
+  "colores": {
+    "_comentario": "Rangos [Hmin,Smin,Vmin,Hmax,Smax,Vmax] en HSV de OpenCV (H:0-179). El rojo cruza el 0, por eso lleva dos rangos.",
+    "ROJO": [
+      [
+        0,
+        190,
+        103,
+        51,
+        255,
+        255
+      ],
+      [
+        168,
+        120,
+        70,
+        179,
+        255,
+        255
+      ]
+    ],
+    "VERDE": [
+      [
+        62,
+        81,
+        60,
+        91,
+        255,
+        255
+      ]
+    ],
+    "AZUL": [
+      [
+        89,
+        163,
+        0,
+        121,
+        255,
+        255
+      ]
+    ],
+    "AMARILLO": [
+      [
+        10,
+        83,
+        125,
+        48,
+        255,
+        255
+      ]
+    ],
+    "NEGRO": [
+      [
+        0,
+        0,
+        0,
+        145,
+        255,
+        12
+      ]
+    ]
+  },
+  "reglas_color": {
+    "_comentario": "Ajustes que solo aplican a ciertos colores. El negro es el caso dificil: comparte HSV con las sombras y con las lineas negras de la pista, asi que se le exige mas area y mas altura de caja para no confundirlo con una linea del suelo.",
+    "NEGRO": {
+      "area_min_px": 1000,
+      "alto_min_px": 25,
+      "relacion_aspecto_max": 2.0
+    },
+    "VERDE": {
+      "area_max_px": 6500
+    },
+    "AZUL": {
+      "rechazar_inferior_lateral": true,
+      "inferior_desde_frac": 0.68,
+      "centro_max_frac": 0.16
+    }
+  },
+  "torres": {
+    "_comentario": "Torres amarillas WRO 2026. TORRE_REC busca la parte superior (cuerpo amarillo + corona blanca); TORRE_DEST busca la base (cuerpo amarillo + tapa negra). cx_garra: columna donde queda el centro de la garra. tabla_distancia: pares [ey, GRADOS DE ENCODER que faltan hasta el punto de agarre o de colocacion], medidos con MODO_CALIBRAR_VISION de prueba_wwl6_opt.ino. Los valores de abajo son de ejemplo: el robot no los usa mientras VIS_USAR_DISTANCIA = 0.",
+    "cx_garra": 314,
+    "ex_tolerancia_px": 10,
+    "recolectar": {
+      "amarillo": [
+        [
+          0,
+          80,
+          23,
+          33,
+          255,
+          255
+        ]
+      ],
+      "blanco_corona": [
+        [
+          70,
+          0,
+          166,
+          91,
+          47,
+          255
+        ]
+      ],
+      "roi_y": [
+        0.07,
+        1
+      ],
+      "area_min_px": 250,
+      "relacion_aspecto_max": 3,
+      "tabla_distancia": [
+        [
+          320,
+          65
+        ],
+        [
+          260,
+          110
+        ],
+        [
+          215,
+          170
+        ],
+        [
+          175,
+          250
+        ],
+        [
+          140,
+          360
+        ]
+      ]
+    },
+    "destino": {
+      "amarillo": [
+        [
+          21,
+          165,
+          70,
+          46,
+          255,
+          255
+        ]
+      ],
+      "negro_cabeza": [
+        [
+          79,
+          69,
+          36,
+          89,
+          235,
+          159
+        ]
+      ],
+      "zonas_ignoradas": [
+        [
+          0.24,
+          0.44,
+          0.76,
+          1
+        ]
+      ],
+      "_nota_zonas": "Tapa la torre que el robot lleva en la garra con la pala a 95 grados (PALA_VER_DESTINO en prueba_wwl6_opt.ino). Medido en Prueba_3. Si cambias ese angulo, vuelve a medirla.",
+      "roi_y": [
+        0.01,
+        0.73
+      ],
+      "area_min_px": 300,
+      "relacion_aspecto_max": 3,
+      "tabla_distancia": [
+        [
+          320,
+          65
+        ],
+        [
+          260,
+          110
+        ],
+        [
+          215,
+          170
+        ],
+        [
+          175,
+          250
+        ],
+        [
+          140,
+          360
+        ]
+      ]
+    },
+    "tipo": "recolectar"
+  }
+}

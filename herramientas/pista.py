@@ -36,8 +36,10 @@ def main():
     ssh = ["ssh",*SSH_OPTIONS,args.host]
     subprocess.run([*ssh,"mkdir -p ~/pista-uvm && python3 -c 'import serial'"],check=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    remote = f"pista-uvm/control-{stamp}.py"
-    subprocess.run(["scp",*SSH_OPTIONS,str(script),args.host+":"+remote], check=True)
+    bundle = f"pista-uvm/control-{stamp}"
+    remote = bundle + "/pista_uvm.py"
+    subprocess.run([*ssh, "mkdir " + bundle], check=True)
+    subprocess.run(["scp",*SSH_OPTIONS,str(script),str(HERE/"ronda_uvm.py"),args.host+":"+bundle+"/"], check=True)
     BASE.mkdir(parents=True, exist_ok=True)
     transcript = BASE / ("consola-"+stamp+".txt")
     print("Registro en esta PC:",transcript, flush=True)

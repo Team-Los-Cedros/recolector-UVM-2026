@@ -1,0 +1,21 @@
+{"hora": "2026-11-29T15:49:21.313-04:00", "seg": 9.647, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T15:49:22.336-04:00", "seg": 10.671, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2933  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=3552  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=-0.01  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T15:49:22.342-04:00", "seg": 10.677, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T15:49:22.772-04:00", "seg": 11.106, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T15:49:22.777-04:00", "seg": 11.111, "evento": "TX", "dato": "cal"}
+{"hora": "2026-11-29T15:49:23.810-04:00", "seg": 12.145, "evento": "RX", "dato": "# ATIME=0xF6 (24.0 ms)  ganancia=4x\n# IZQ blanco: 0.422 0.337 0.244 C=2854\n# IZQ amarillo: 0.500 0.348 0.154 C=1980\n# IZQ verde: 0.269 0.552 0.227 C=673\n# IZQ rojo: 0.809 0.151 0.143 C=875\n# IZQ azul: 0.349 0.354 0.342 C=520\n# IZQ negro: 0.459 0.326 0.228 C=316\n# DER blanco: 0.342 0.369 0.261 C=4226\n# DER amarillo: 0.422 0.408 0.143 C=2687\n# DER verde: 0.220 0.569 0.187 C=1038\n# DER rojo: 0.719 0.187 0.146 C=953\n# DER azul: 0.248 0.362 0.379 C=1001\n# DER negro: 0.385 0.367 0.236 C=471"}
+{"hora": "2026-11-29T15:49:23.869-04:00", "seg": 12.203, "evento": "operador", "dato": "ronda"}
+{"hora": "2026-11-29T15:49:34.830-04:00", "seg": 23.165, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T15:49:34.868-04:00", "seg": 23.203, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2933  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=3553  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=-0.03  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T15:49:34.880-04:00", "seg": 23.214, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T15:49:34.891-04:00", "seg": 23.226, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T15:49:34.897-04:00", "seg": 23.232, "evento": "TX", "dato": "t"}
+{"hora": "2026-11-29T15:49:35.481-04:00", "seg": 23.816, "evento": "RX", "dato": "TCS IZQ C=2932 R=1205 G=992 B=721 -> blanco (conf 12.1)\nTCS DER C=3552 R=1218 G=1309 B=921 -> blanco (conf 8.5)\nTCS IZQ C=2932 R=1205 G=992 B=721 -> blanco (conf 12.1)\nTCS DER C=3552 R=1218 G=1309 B=920 -> blanco (conf 8.5)\nTCS IZQ C=2933 R=1205 G=992 B=721 -> blanco (conf 12.0)\nTCS DER C=3552 R=1218 G=1309 B=920 -> blanco (conf 8.5)\nTCS IZQ C=2933 R=1205 G=992 B=721 -> blanco (conf 12.0)"}
+{"hora": "2026-11-29T15:49:35.487-04:00", "seg": 23.822, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T15:49:35.497-04:00", "seg": 23.832, "evento": "RX", "dato": "TCS DER C=3553 R=1218 G=1309 B=921 -> blanco (conf 8.5)\n# PARADO"}
+{"hora": "2026-11-29T15:49:35.704-04:00", "seg": 24.039, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T15:49:36.137-04:00", "seg": 24.472, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T15:49:36.143-04:00", "seg": 24.477, "evento": "ronda abortado", "dato": "<urlopen error [Errno 111] Connection refused>"}
+{"hora": "2026-11-29T15:49:36.148-04:00", "seg": 24.482, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T15:49:36.580-04:00", "seg": 24.915, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T15:49:36.586-04:00", "seg": 24.92, "evento": "fin", "dato": "sesión cerrada"}

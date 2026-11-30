@@ -182,6 +182,16 @@ class DetectorTest(unittest.TestCase):
         self.assertLessEqual(abs(det.asimetria), 10)
         self.assertGreaterEqual(det.confianza, 80)
 
+    def test_destino_grande_tocando_borde_roi(self):
+        frame = np.full((self.alto, self.ancho, 3), 245, dtype=np.uint8)
+        # Cuadro grande de destino que toca el borde superior e inferior de la ROI.
+        cv2.rectangle(frame, (120, 0), (520, self.alto - 1), (0, 0, 220), -1)
+
+        det, _, _ = self.detector.detectar_destino(frame, "ROJO")
+
+        self.assertTrue(det.encontrado)
+        self.assertGreater(det.area, 50000)
+
 
 if __name__ == "__main__":
     unittest.main()

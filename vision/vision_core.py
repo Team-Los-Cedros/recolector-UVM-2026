@@ -831,9 +831,8 @@ class Detector:
             x, y, w, h = cv2.boundingRect(c)
             if w == 0 or h == 0:
                 continue
-            if y <= 1:
-                continue
-            if (y + h >= (y1 - y0) - 1) and area < area_min * 2.5:
+            toca_borde = (y <= 1) or (y + h >= (y1 - y0) - 1)
+            if toca_borde and area < area_min * 2.5:
                 continue
 
             aspecto = w / float(h)
@@ -847,12 +846,15 @@ class Detector:
             anillo = np.ones((ry1 - ry0, rx1 - rx0), dtype=np.uint8)
             anillo[y - ry0:y + h - ry0, x - rx0:x + w - rx0] = 0
             hsv_anillo = hsv[ry0:ry1, rx0:rx1]
-            blanco = ((hsv_anillo[:, :, 1] <= cfg.get("blanco_s_max", 70)) &
-                      (hsv_anillo[:, :, 2] >= cfg.get("blanco_v_min", 120)) &
-                      (anillo > 0))
-            total_anillo = max(int(np.count_nonzero(anillo)), 1)
-            frac_blanco = np.count_nonzero(blanco) / float(total_anillo)
-            if blanco_min > 0.0 and frac_blanco < blanco_min:
+            pix_anillo = int(np.count_nonzero(anillo))
+            if pix_anillo > 0:
+                blanco = ((hsv_anillo[:, :, 1] <= cfg.get("blanco_s_max", 70)) &
+                          (hsv_anillo[:, :, 2] >= cfg.get("blanco_v_min", 120)) &
+                          (anillo > 0))
+                frac_blanco = np.count_nonzero(blanco) / float(pix_anillo)
+            else:
+                frac_blanco = 1.0
+            if blanco_min > 0.0 and pix_anillo >= 20 and frac_blanco < blanco_min:
                 continue
 
             perimetro = cv2.arcLength(c, True)

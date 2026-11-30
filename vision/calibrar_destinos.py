@@ -87,6 +87,24 @@ def _validar_roi(valor):
     return [round(inicio, 3), round(fin, 3)]
 
 
+def _validar_filtros_destino(valor):
+    """Normaliza los parametros geometricos del detector de destino."""
+    if not isinstance(valor, dict):
+        raise ValueError("los filtros deben ser un objeto JSON")
+    area_min = max(10, min(50000, int(valor["area_min_px"])))
+    asp_min = round(max(0.05, min(5.0, float(valor["relacion_aspecto_min"]))), 2)
+    asp_max = round(max(asp_min + 0.05, min(12.0, float(valor["relacion_aspecto_max"]))), 2)
+    relleno = round(max(0.05, min(1.0, float(valor["relleno_min"]))), 2)
+    marco = round(max(0.0, min(1.0, float(valor["marco_blanco_min"]))), 2)
+    return {
+        "area_min_px": area_min,
+        "relacion_aspecto_min": asp_min,
+        "relacion_aspecto_max": asp_max,
+        "relleno_min": relleno,
+        "marco_blanco_min": marco,
+    }
+
+
 estado = {
     "cfg": None,
     "config_path": None,
@@ -136,6 +154,12 @@ a{color:#58a6ff}
     <h4>ROI vertical del detector</h4>
     <label>Inicio <input id="roi0" type="range" min="0" max="95" value="4" oninput="cambiarRoi(0,this.value)"><span class="val" id="r0">4%</span></label>
     <label>Fin <input id="roi1" type="range" min="5" max="100" value="80" oninput="cambiarRoi(1,this.value)"><span class="val" id="r1">80%</span></label>
+    <h4>Filtros geometricos (zonas grandes)</h4>
+    <label>Area min (px) <input id="f_area" type="range" min="20" max="5000" step="10" value="120" oninput="cambiarFiltro('area_min_px',this.value)"><span class="val" id="vf_area">120</span></label>
+    <label>Aspecto min <input id="f_amin" type="range" min="10" max="200" value="45" oninput="cambiarFiltro('relacion_aspecto_min',this.value/100)"><span class="val" id="vf_amin">0.45</span></label>
+    <label>Aspecto max <input id="f_amax" type="range" min="100" max="1000" value="245" oninput="cambiarFiltro('relacion_aspecto_max',this.value/100)"><span class="val" id="vf_amax">2.45</span></label>
+    <label>Relleno min <input id="f_rel" type="range" min="10" max="95" value="55" oninput="cambiarFiltro('relleno_min',this.value/100)"><span class="val" id="vf_rel">0.55</span></label>
+    <label>Marco blanco <input id="f_mar" type="range" min="0" max="60" value="0" oninput="cambiarFiltro('marco_blanco_min',this.value/100)"><span class="val" id="vf_mar">0.00</span></label>
     <button class="sec" onclick="agregarRango()">+ rango</button>
     <button class="danger" onclick="quitarRango()">- ultimo rango</button><br>
     <button onclick="guardar()">Guardar colores_destino</button>
@@ -146,7 +170,7 @@ a{color:#58a6ff}
   </div>
 </div>
 <script>
-let rangos=[], roi=[0.04,0.80];
+let rangos=[], roi=[0.04,0.80], filtros={area_min_px:120,relacion_aspecto_min:0.45,relacion_aspecto_max:2.45,relleno_min:0.55,marco_blanco_min:0.0};
 const N=['H min','S min','V min','H max','S max','V max'];
 const MAX=[179,255,255,179,255,255];
 
@@ -168,7 +192,8 @@ async function cargar(){
     const sel=document.getElementById('color');
     sel.innerHTML=''; r.colores.forEach(c=>sel.add(new Option(c,c)));
     sel.value=r.color; rangos=r.rangos; roi=r.roi_y;
-    pintarSliders(); pintarRoi(); mensaje('');
+    if(r.filtros) filtros=r.filtros;
+    pintarSliders(); pintarRoi(); pintarFiltros(); mensaje('');
   }catch(e){mensaje(e.message,true)}
 }
 
@@ -226,6 +251,35 @@ function cambiarRoi(indice,valor){
 
 async function enviarRoi(){
   try{await peticion('/set?roi='+encodeURIComponent(JSON.stringify(roi)));}
+  catch(e){mensaje(e.message,true)}
+}
+
+function pintarFiltros(){
+  document.getElementById('f_area').value=filtros.area_min_px;
+  document.getElementById('vf_area').textContent=filtros.area_min_px;
+  document.getElementById('f_amin').value=Math.round(filtros.relacion_aspecto_min*100);
+  document.getElementById('vf_amin').textContent=filtros.relacion_aspecto_min.toFixed(2);
+  document.getElementById('f_amax').value=Math.round(filtros.relacion_aspecto_max*100);
+  document.getElementById('vf_amax').textContent=filtros.relacion_aspecto_max.toFixed(2);
+  document.getElementById('f_rel').value=Math.round(filtros.relleno_min*100);
+  document.getElementById('vf_rel').textContent=filtros.relleno_min.toFixed(2);
+  document.getElementById('f_mar').value=Math.round(filtros.marco_blanco_min*100);
+  document.getElementById('vf_mar').textContent=filtros.marco_blanco_min.toFixed(2);
+  mostrarJson();
+}
+
+let envioFiltrosPendiente=null;
+function cambiarFiltro(clave,valor){
+  filtros[clave]=clave==='area_min_px'?parseInt(valor):Math.round(parseFloat(valor)*100)/100;
+  if(filtros.relacion_aspecto_min>=filtros.relacion_aspecto_max)
+    filtros.relacion_aspecto_max=Math.round((filtros.relacion_aspecto_min+0.05)*100)/100;
+  pintarFiltros();
+  clearTimeout(envioFiltrosPendiente);
+  envioFiltrosPendiente=setTimeout(enviarFiltros,45);
+}
+
+async function enviarFiltros(){
+  try{await peticion('/set?filtros='+encodeURIComponent(JSON.stringify(filtros)));}
   catch(e){mensaje(e.message,true)}
 }
 
@@ -307,25 +361,31 @@ def _diagnosticar_candidato(frame, mask, roi_y0, detector):
     anillo[y - ry0:y + h - ry0, x - rx0:x + w - rx0] = 0
     hsv = cv2.cvtColor(frame[roi_y0:roi_y0 + roi_alto], cv2.COLOR_BGR2HSV)
     hsv_anillo = hsv[ry0:ry1, rx0:rx1]
-    blanco = ((hsv_anillo[:, :, 1] <= cfg.get("blanco_s_max", 70)) &
-              (hsv_anillo[:, :, 2] >= cfg.get("blanco_v_min", 120)) &
-              (anillo > 0))
-    marco_blanco = np.count_nonzero(blanco) / float(
-        max(int(np.count_nonzero(anillo)), 1))
+    pix_anillo = int(np.count_nonzero(anillo))
+    if pix_anillo > 0:
+        blanco = ((hsv_anillo[:, :, 1] <= cfg.get("blanco_s_max", 70)) &
+                  (hsv_anillo[:, :, 2] >= cfg.get("blanco_v_min", 120)) &
+                  (anillo > 0))
+        marco_blanco = np.count_nonzero(blanco) / float(pix_anillo)
+    else:
+        marco_blanco = 1.0
     perimetro = cv2.arcLength(contorno, True)
     vertices = len(cv2.approxPolyDP(contorno, 0.04 * perimetro, True))
 
     rechazo = ""
-    if area < cfg.get("area_min_px", 220):
+    area_min = cfg.get("area_min_px", 220)
+    toca_borde = (y <= 1) or (y + h >= roi_alto - 1)
+    if area < area_min:
         rechazo = "area"
-    elif y <= 1 or y + h >= roi_alto - 1:
+    elif toca_borde and area < area_min * 2.5:
         rechazo = "borde_roi"
     elif not (cfg.get("relacion_aspecto_min", 0.45) <= aspecto <=
               cfg.get("relacion_aspecto_max", 2.2)):
         rechazo = "aspecto"
     elif relleno < cfg.get("relleno_min", 0.58):
         rechazo = "relleno"
-    elif marco_blanco < cfg.get("marco_blanco_min", 0.12):
+    elif (cfg.get("marco_blanco_min", 0.12) > 0.0 and pix_anillo >= 20 and
+          marco_blanco < cfg.get("marco_blanco_min", 0.12)):
         rechazo = "marco_blanco"
 
     return {
@@ -432,11 +492,19 @@ class Handler(BaseHTTPRequestHandler):
             with estado["lock"]:
                 cfg = estado["cfg"]
                 color = estado["color"]
+                dest = cfg["destino"]
                 datos = {
                     "color": color,
                     "colores": _colores_destino(cfg),
                     "rangos": cfg["colores_destino"][color],
-                    "roi_y": cfg["destino"].get("roi_y", [0.04, 0.70]),
+                    "roi_y": dest.get("roi_y", [0.04, 0.70]),
+                    "filtros": {
+                        "area_min_px": dest.get("area_min_px", 120),
+                        "relacion_aspecto_min": dest.get("relacion_aspecto_min", 0.45),
+                        "relacion_aspecto_max": dest.get("relacion_aspecto_max", 2.45),
+                        "relleno_min": dest.get("relleno_min", 0.55),
+                        "marco_blanco_min": dest.get("marco_blanco_min", 0.0),
+                    },
                 }
             return self._responder(json.dumps(datos), "application/json")
 
@@ -473,6 +541,9 @@ class Handler(BaseHTTPRequestHandler):
                     if "roi" in query:
                         cfg["destino"]["roi_y"] = _validar_roi(
                             json.loads(query["roi"][0]))
+                    if "filtros" in query:
+                        cfg["destino"].update(_validar_filtros_destino(
+                            json.loads(query["filtros"][0])))
                 return self._responder("ok")
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
                 return self._error(str(exc))

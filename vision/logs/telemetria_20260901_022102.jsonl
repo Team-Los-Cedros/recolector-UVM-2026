@@ -1,0 +1,10 @@
+{"t_epoch": 1788243666.454, "t_iso": "2026-09-01T06:21:06.454079+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": 111, "ey": 201, "area": 7547, "dist_mm": 360, "fps": 0, "confianza": 75}
+{"t_epoch": 1788243666.5187, "t_iso": "2026-09-01T06:21:06.518749+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": -88, "ey": 238, "area": 662, "dist_mm": 206, "fps": 0, "confianza": 74}
+{"t_epoch": 1788243666.5839, "t_iso": "2026-09-01T06:21:06.583920+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": -96, "ey": 240, "area": 760, "dist_mm": 201, "fps": 0, "confianza": 68}
+{"t_epoch": 1788243666.6487, "t_iso": "2026-09-01T06:21:06.648725+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": 111, "ey": 202, "area": 7508, "dist_mm": 353, "fps": 0, "confianza": 74}
+{"t_epoch": 1788243666.7128, "t_iso": "2026-09-01T06:21:06.712904+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": -93, "ey": 240, "area": 592, "dist_mm": 201, "fps": 0, "confianza": 65}
+{"t_epoch": 1788243666.7776, "t_iso": "2026-09-01T06:21:06.777727+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": 112, "ey": 201, "area": 7569, "dist_mm": 360, "fps": 0, "confianza": 74}
+{"t_epoch": 1788243666.8419, "t_iso": "2026-09-01T06:21:06.841920+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": 111, "ey": 201, "area": 7681, "dist_mm": 360, "fps": 0, "confianza": 74}
+{"t_epoch": 1788243666.9051, "t_iso": "2026-09-01T06:21:06.905135+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": -88, "ey": 240, "area": 557, "dist_mm": 201, "fps": 0, "confianza": 65}
+{"t_epoch": 1788243666.9701, "t_iso": "2026-09-01T06:21:06.970113+00:00", "tipo": "vision", "found": 1, "color": "AMARILLO", "ex": -108, "ey": 240, "area": 865, "dist_mm": 201, "fps": 0, "confianza": 56}
+{"t_epoch": 1788243667.0349, "t_iso": "2026-09-01T06:21:07.034962+00:00", "tipo": "vision", "found": 1, "color": "VERDE", "ex": 0, "ey": 348, "area": 5604, "dist_mm": 60, "fps": 0, "confianza": 77}

@@ -1,0 +1,33 @@
+{"hora": "2026-11-29T21:48:46.885-04:00", "seg": 9.241, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:48:47.907-04:00", "seg": 10.263, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2882  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5535  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=0.02  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:48:47.912-04:00", "seg": 10.269, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:48:48.343-04:00", "seg": 10.699, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:48:48.348-04:00", "seg": 10.704, "evento": "TX", "dato": "cal"}
+{"hora": "2026-11-29T21:48:49.382-04:00", "seg": 11.738, "evento": "RX", "dato": "# ATIME=0xF6 (24.0 ms)  ganancia=4x\n# IZQ blanco: 0.422 0.337 0.244 C=2854\n# IZQ amarillo: 0.500 0.348 0.154 C=1980\n# IZQ verde: 0.269 0.552 0.227 C=673\n# IZQ rojo: 0.809 0.151 0.143 C=875\n# IZQ azul: 0.349 0.354 0.342 C=520\n# IZQ negro: 0.459 0.326 0.228 C=316\n# DER blanco: 0.342 0.369 0.261 C=4226\n# DER amarillo: 0.422 0.408 0.143 C=2687\n# DER verde: 0.220 0.569 0.187 C=1038\n# DER rojo: 0.719 0.187 0.146 C=953\n# DER azul: 0.248 0.362 0.379 C=1001\n# DER negro: 0.385 0.367 0.236 C=471"}
+{"hora": "2026-11-29T21:48:56.704-04:00", "seg": 19.06, "evento": "visión lista", "dato": "Primer fotograma recibido antes de habilitar la consola."}
+{"hora": "2026-11-29T21:48:56.710-04:00", "seg": 19.066, "evento": "operador", "dato": "estado"}
+{"hora": "2026-11-29T21:48:56.714-04:00", "seg": 19.07, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:48:57.172-04:00", "seg": 19.528, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2881  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5535  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=0.07  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:48:57.176-04:00", "seg": 19.532, "evento": "operador", "dato": "piso"}
+{"hora": "2026-11-29T21:48:57.180-04:00", "seg": 19.536, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:48:57.610-04:00", "seg": 19.966, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:48:57.614-04:00", "seg": 19.97, "evento": "TX", "dato": "t"}
+{"hora": "2026-11-29T21:48:59.330-04:00", "seg": 21.687, "evento": "RX", "dato": "TCS IZQ C=2882 R=1176 G=978 B=698 -> blanco (conf 9.5)\nTCS DER C=5533 R=1812 G=2070 B=1435 -> blanco (conf 5.5)\nTCS IZQ C=2883 R=1177 G=978 B=699 -> blanco (conf 9.7)\nTCS DER C=5534 R=1812 G=2070 B=1435 -> blanco (conf 5.5)\nTCS IZQ C=2882 R=1177 G=978 B=699 -> blanco (conf 9.8)\nTCS DER C=5534 R=1813 G=2071 B=1435 -> blanco (conf 5.5)\nTCS IZQ C=2883 R=1177 G=978 B=699 -> blanco (conf 9.7)\nTCS DER C=5534 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2882 R=1177 G=978 B=699 -> blanco (conf 9.8)\nTCS DER C=5533 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2883 R=1177 G=978 B=699 -> blanco (conf 9.7)\nTCS DER C=5535 R=1812 G=2070 B=1435 -> blanco (conf 5.5)\nTCS IZQ C=2883 R=1177 G=978 B=699 -> blanco (conf 9.7)\nTCS DER C=5533 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2883 R=1177 G=978 B=699 -> blanco (conf 9.7)\nTCS DER C=5534 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2882 R=1176 G=978 B=699 -> blanco (conf 9.6)\nTCS DER C=5534 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2882 R=1176 G=978 B=699 -> blanco (conf 9.6)\nTCS DER C=5533 R=1812 G=2070 B=1434 -> blanco (conf 5.5)\nTCS IZQ C=2882 R=1176 G=978 B=699 -> blanco (conf 9.6)\nTCS DER C=5534 R=1812 G=2070 B=1435 -> blanco (conf 5.5)"}
+{"hora": "2026-11-29T21:48:59.335-04:00", "seg": 21.691, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:48:59.764-04:00", "seg": 22.121, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:48:59.771-04:00", "seg": 22.127, "evento": "operador", "dato": "eco"}
+{"hora": "2026-11-29T21:48:59.775-04:00", "seg": 22.131, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:49:00.206-04:00", "seg": 22.562, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:49:00.213-04:00", "seg": 22.57, "evento": "TX", "dato": "uv"}
+{"hora": "2026-11-29T21:49:01.868-04:00", "seg": 24.224, "evento": "RX", "dato": "# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm\n# Ultrasonico (P7): 5.7 cm"}
+{"hora": "2026-11-29T21:49:01.873-04:00", "seg": 24.229, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:49:02.302-04:00", "seg": 24.659, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:49:02.309-04:00", "seg": 24.665, "evento": "eco", "dato": "11 válidos, 0 sin eco/fuera de rango, min/mediana/max cm 5.7/5.7/5.7"}
+{"hora": "2026-11-29T21:49:02.314-04:00", "seg": 24.67, "evento": "operador", "dato": "foto"}
+{"hora": "2026-11-29T21:49:02.345-04:00", "seg": 24.702, "evento": "foto", "dato": "214902-335393.jpg"}
+{"hora": "2026-11-29T21:49:02.350-04:00", "seg": 24.706, "evento": "operador", "dato": "estado"}
+{"hora": "2026-11-29T21:49:02.353-04:00", "seg": 24.71, "evento": "TX", "dato": "estado"}
+{"hora": "2026-11-29T21:49:02.812-04:00", "seg": 25.169, "evento": "RX", "dato": "# ---- ESTADO ----\n# TCS IZQ: OK  C=2883  SDA=ok SCL=ok  errores=0\n# TCS DER: OK  C=5533  SDA=ok SCL=ok  errores=0\n# Giroscopio: OK  rumbo=0.10  errores=0\n# Encoders: izq=0.0 der=0.0\n# Boton (pin 4): suelto\n# Garra: SLOT3 canal B  sentido=1  abrir pwm=255 ms=1555  cerrar pwm=255 ms=960  sujetar pwm=105"}
+{"hora": "2026-11-29T21:49:02.817-04:00", "seg": 25.174, "evento": "TX", "dato": "p"}
+{"hora": "2026-11-29T21:49:03.248-04:00", "seg": 25.604, "evento": "RX", "dato": "# PARADO"}
+{"hora": "2026-11-29T21:49:03.257-04:00", "seg": 25.613, "evento": "fin", "dato": "sesión cerrada"}

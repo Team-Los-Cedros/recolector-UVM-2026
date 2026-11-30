@@ -25,9 +25,27 @@ Calibrar: c COLOR [i|d] | gt MS_ABRIR MS_CERRAR | gp PWM_ABRIR PWM_CERRAR PWM_SU
 Borde: margen LIBRE_CM VELOCIDAD_MAX_CM_S RESERVA_CM INERCIA_CM (medidos)
 Control: w/s/a/d [ms] = adelante/atrás/izquierda/derecha a PWM 80
          abrir/cerrar [ms] = pulso a PWM 150 | p = parar todo | Enter = parar
-Cámara: ver COLOR | muestra | foto | geometria CX Y1:MM1 Y2:MM2 Y3:MM3 ... (cerca a lejos)
+Autonomía: auto COLOR pieza|torre PULSO_MS EX_MAX CONF_MIN EY_CIERRE
+                ECO_MIN_CM ECO_MAX_CM CIERRE_MS SUELTA_MS META_IZQ META_DER TOL_GRADOS
+           ronda = búsqueda y reparto a bordo | ronda boton = esperar botón físico
+Cámara: ver COLOR|torre | muestra | foto | geometria CX Y1:MM1 Y2:MM2 Y3:MM3 ... (cerca a lejos)
 Registro: nota TEXTO | ayuda | fin
 """
+
+def floor_color(line):
+    match = re.fullmatch(r"TCS (IZQ|DER) C=\d+ .* -> (\w+) \(conf ([\d.]+)\)", line)
+    if not match:
+        raise ValueError("Lectura de piso inválida: " + line)
+    side, color, conf = match.groups()
+    if color not in COLORS or color == "negro" or float(conf) <= 2:
+        raise ValueError(f"{side} {color} confianza {conf}")
+    return side, color
+
+
+def check_restart(lines):
+    if any("prueba de componentes" in line or "# LISTO." in line for line in lines):
+        raise RuntimeError("La MegaPi se reinició durante la prueba.")
+
 
 def durable(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
@@ -60,6 +78,9 @@ class Session:
         self.free = 0.0
         self.speed = self.reserve = self.coast = 0.0
         self.journal = folder / "bitacora.jsonl"
+        self.autonomous = False
+        self.holding = False
+        self.round_active = False
 
     def log(self, event, value):
         record = {"hora": datetime.now().astimezone().isoformat(timespec="milliseconds"),
@@ -81,85 +102,121 @@ class Session:
             line = self.port.readline().decode(errors="replace").strip()
             if line:
                 lines.append(line)
+                if self.round_active and ((cmd == "p" and line == "# PARADO")
+                                          or (cmd == "estado" and line.startswith("# Garra: SLOT3"))):
+                    break
         self.log("RX", "\n".join(lines))
+        if self.autonomous:
+            check_restart(lines)
         return lines
 
     def stream(self, cmd):
-        self.send("p")
+        if self.holding and cmd == "t":
+            try:
+                return self.send("t", .52)
+            finally:
+                self.send("t", .16)
+        stopped = self.send("p")
+        if self.autonomous and "# PARADO" not in stopped:
+            raise RuntimeError("La MegaPi no confirmó la parada antes de leer sensores.")
         try:
-            return self.send(cmd, 1.65)
+            return self.send(cmd, .52 if self.round_active and cmd == "t" else 1.65)
         finally:
-            self.send("p")
+            stopped = self.send("p")
+            if self.autonomous and "# PARADO" not in stopped:
+                raise RuntimeError("La MegaPi no confirmó la parada tras leer sensores.")
 
-    def drive(self, command, ms):
+    def drive(self, command, ms, allowed=None, *, round_guard=False, exiting=False):
         cost = self.speed * ms / 1000 + self.coast
-        if self.free - cost <= self.reserve:
+        if not round_guard and self.free - cost <= self.reserve:
             raise ValueError("Pulso bloqueado por margen. Mide de nuevo o acorta el pulso.")
-        self.send("p")
-        initial = self.send("t", .55)
+        hold = round_guard and self.holding
+        stopped = self.send("m 0 0 20" if hold else "p")
         floor = self.floor.copy()
         seen = set()
         def observe(line):
-            match = re.match(r"TCS (IZQ|DER) C=\d+ .* -> (\w+) \(conf ([\d.]+)\)", line)
+            if allowed is not None:
+                check_restart([line])
             if line.startswith("TCS "):
-                if not match or "SATURADO" in line:
-                    return "lectura de piso inválida"
-                side, color, conf = match.groups()
-                if color == "negro" or float(conf) <= 2:
-                    return f"{side} {color} confianza {conf}"
-                if color == "blanco" and floor.get(side) in COLORS[1:5]:
+                try:
+                    side, color = floor_color(line)
+                except ValueError as exc:
+                    return str(exc)
+                if allowed is not None and color not in allowed:
+                    return f"{side} detectó {color} fuera del tramo previsto"
+                if not exiting and color == "blanco" and floor.get(side) in COLORS[1:5]:
                     return f"{side} pasó de zona de color a blanco"
                 seen.add(side)
                 floor[side] = color
             return ""
         try:
+            if allowed is not None and not hold and "# PARADO" not in stopped:
+                raise RuntimeError("La MegaPi no confirmó la parada inicial.")
+            initial = self.send("t", .34 if round_guard else .55)
             for line in initial:
                 reason = observe(line)
                 if reason:
                     raise ValueError(reason)
             if self.port and len(seen) != 2:
                 raise ValueError("Faltan lecturas de ambos TCS.")
-            self.free -= cost
-            self.log("margen restante cm", round(self.free,2))
+            if not round_guard:
+                self.free -= cost
+                self.log("margen restante cm", round(self.free,2))
             self.log("TX", command)
             if self.port:
                 self.port.write((command+"\n").encode())
                 deadline = time.monotonic() + ms/1000 + .16
                 samples = []
                 last = dict.fromkeys(seen,time.monotonic())
+                during = set()
                 while time.monotonic() < deadline:
                     line = self.port.readline().decode(errors="replace").strip()
                     if any(time.monotonic()-t > .32 for t in last.values()):
                         self.port.write(b"p\n")
                         self.free = 0
                         self.log("freno","se perdio el flujo TCS")
+                        if allowed is not None:
+                            raise ValueError("Se perdió el flujo TCS durante el pulso.")
                         break
                     if line:
                         for side in seen:
                             if line.startswith("TCS "+side+" "):
                                 last[side] = time.monotonic()
+                                during.add(side)
                         samples.append(line)
                         reason = observe(line)
                         if reason:
                             self.port.write(b"p\n")
                             self.log("freno",reason)
                             self.free = 0
+                            if allowed is not None:
+                                raise ValueError(reason)
                             break
                 self.floor = floor
                 self.log("piso en movimiento",samples)
+                if allowed is not None and during != seen:
+                    raise ValueError("Faltó una lectura TCS durante el pulso o su parada.")
         except BaseException:
             self.free = 0
+            hold = False
             raise
         finally:
-            if self.port:
-                self.port.write(b"p\n")
-            self.send("p")
+            if hold:
+                self.send("m 0 0 20", .08)
+                self.send("t", .16)
+            else:
+                if self.port and not round_guard:
+                    self.port.write(b"p\n")
+                stopped = self.send("p")
+        if allowed is not None and not hold and "# PARADO" not in stopped:
+            raise RuntimeError("La MegaPi no confirmó la parada del pulso.")
         state = self.send("estado")
         if self.port and not any("# Garra: SLOT3" in line for line in state):
             raise RuntimeError("Sin estado de la MegaPi después del pulso.")
+        return state
 
-    def camera(self, url):
-        with urlopen("http://127.0.0.1:8080/" + url, timeout=5) as r:
+    def camera(self, url, timeout=5):
+        with urlopen("http://127.0.0.1:8080/" + url, timeout=timeout) as r:
             return r.read()
 
     def command(self, line):
@@ -176,6 +233,35 @@ class Session:
                 raise ValueError("Usa cuatro medidas positivas y libre mayor que reserva.")
             self.floor.clear()
             self.free, self.speed, self.reserve, self.coast = free,speed,reserve,coast
+        elif cmd in ("auto", "ronda"):
+            if cmd == "ronda":
+                if values not in ([], ["boton"]):
+                    raise ValueError("Usa ronda o ronda boton.")
+                from ronda_uvm import Round
+                trial = Round(self)
+            else:
+                trial = StraightTrial(self, values)
+            if self.port is None:
+                self.log(cmd + " demo", "Parámetros válidos. El ciclo simulado se prueba con unittest.")
+            else:
+                self.autonomous = True
+                self.round_active = cmd == "ronda"
+                abort = None
+                try:
+                    if cmd == "ronda" and values == ["boton"]:
+                        trial.wait_button()
+                    trial.run()
+                except (ValueError, OSError, RuntimeError, KeyError) as exc:
+                    abort = str(exc)
+                finally:
+                    self.holding = False
+                    self.round_active = False
+                    self.autonomous = False
+                    self.free = 0
+                    if "# PARADO" not in self.send("p"):
+                        raise RuntimeError("Parada sin confirmación. Comprueba el robot físicamente.")
+                if abort is not None:
+                    self.log(cmd + " abortado", abort)
         elif cmd in ("w","s","a","d","abrir","cerrar") and len(values) <= 1:
             ms = number(values[0] if values else 150, 20, 750)
             movement = {"w":"m 80 80", "s":"m -80 -80", "a":"m -80 80",
@@ -215,9 +301,10 @@ class Session:
             for value, bounds in zip(values, limits[cmd]):
                 number(value, *bounds)
             self.send(" ".join(args), 1)
-        elif cmd == "ver" and len(values)==1 and values[0] in COLORS[1:5]:
+        elif cmd == "ver" and len(values) == 1 and values[0] in (*COLORS[1:5], "torre"):
             if self.port:
-                self.log("vision", self.camera("modo?m=ARTEFACTO&c="+values[0].upper()).decode())
+                mode = "TORRE_REC" if values[0] == "torre" else "ARTEFACTO&c=" + values[0].upper()
+                self.log("vision", self.camera("modo?m=" + mode).decode())
         elif cmd == "muestra" and not values:
             if self.port:
                 items = json.loads(self.camera("telemetria?ultimos=20"))["items"]
@@ -245,6 +332,143 @@ class Session:
             print("Se aplicará al reiniciar visión. Termina con fin y vuelve a entrar.")
         else:
             raise ValueError("Orden inválida. Escribe ayuda.")
+
+
+class StraightTrial:
+    """Ciclo de una pieza en un tramo recto medido, con la garra ya abierta."""
+
+    def __init__(self, session, values):
+        if len(values) != 13 or values[0] not in COLORS[1:5] or values[1] not in ("pieza", "torre"):
+            raise ValueError("Revisa los parámetros de auto en ayuda.")
+        (self.color, kind, ms, ex, conf, ey, eco_min, eco_max, close, release,
+         left, right, tolerance) = values
+        if kind == "torre" and self.color != "amarillo":
+            raise ValueError("TORRE_REC es el detector de la torre amarilla.")
+        self.session = session
+        self.mode = "TORRE_REC" if kind == "torre" else "ARTEFACTO"
+        self.vision_color = self.mode if kind == "torre" else self.color.upper()
+        self.ms = number(ms, 40, 250)
+        self.ex = number(ex, 1, 200)
+        self.conf = number(conf, 1, 100)
+        self.ey = number(ey, 1, 2160)
+        self.close = number(close, 20, 3000)
+        self.release = number(release, 20, 3000)
+        self.eco_min, self.eco_max = float(eco_min), float(eco_max)
+        self.target = float(left), float(right)
+        self.tol = float(tolerance)
+        if not (3 <= self.eco_min < self.eco_max <= 400
+                and all(0 < self.tol < goal <= 10000 for goal in self.target)):
+            raise ValueError("Usa un rango de eco medido y metas positivas mayores que la tolerancia.")
+        self.eco_max = min(self.eco_max, 6.0)
+        if self.eco_min > self.eco_max:
+            raise ValueError("La ventana de cierre requiere ecos de 6 cm o menos.")
+
+    @staticmethod
+    def encoders(lines):
+        for line in lines:
+            match = re.fullmatch(r"# Encoders: izq=(-?[\d.]+) der=(-?[\d.]+)", line)
+            if match:
+                return tuple(map(float, match.groups()))
+        raise RuntimeError("Falta el estado de ambos encoders.")
+
+    def floor(self, allowed):
+        samples = {"IZQ": [], "DER": []}
+        for line in self.session.stream("t"):
+            if line.startswith("TCS "):
+                side, color = floor_color(line)
+                if color not in allowed:
+                    raise ValueError(f"{side} detectó {color}. Se esperaba: {', '.join(allowed)}.")
+                samples[side].append(color)
+        if any(len(colors) < 2 for colors in samples.values()):
+            raise ValueError("Faltan lecturas repetidas de ambos TCS.")
+
+    def near_piece(self):
+        s = self.session
+        after = time.time()
+        limit = time.monotonic() + 3
+        while time.monotonic() < limit:
+            items = json.loads(s.camera("telemetria?ultimos=20", timeout=1))["items"]
+            recent = [item for item in items if item.get("tipo") == "vision"
+                      and after < item["t_epoch"] <= time.time()]
+            if len(recent) >= 2:
+                break
+            time.sleep(.08)
+        else:
+            raise ValueError("Faltan muestras nuevas de la cámara.")
+        detections = recent[-2:]
+        s.log("auto cámara", detections)
+        if any(d["modo"] != self.mode or d["color"] != self.vision_color or not d["found"]
+               or abs(d["ex"]) > self.ex or d["confianza"] < self.conf for d in detections):
+            raise ValueError("Pieza ausente, desalineada o con confianza insuficiente.")
+        echoes = []
+        for _ in range(2):
+            lines = s.send("u", .15)
+            match = next((m for line in lines
+                          if (m := re.fullmatch(r"# Ultrasonico \(P7\): ([\d.]+) cm", line))), None)
+            if match is None:
+                raise ValueError("Eco inválido de la pieza.")
+            echoes.append(float(match[1]))
+        by_camera = [d["ey"] >= self.ey for d in detections]
+        by_echo = [self.eco_min <= echo <= self.eco_max for echo in echoes]
+        if all(by_camera + by_echo):
+            return True
+        if not any(by_camera) and all(self.eco_max < echo <= 400 for echo in echoes):
+            return False
+        raise ValueError("Cámara y eco no confirman juntos la distancia de cierre.")
+
+    def advance(self, before, allowed):
+        if time.monotonic() >= self.deadline:
+            raise ValueError("Tiempo máximo de la prueba alcanzado.")
+        state = self.session.drive(f"m 80 80 {self.ms}", self.ms, allowed)
+        after = self.encoders(state)
+        if any(new <= old for old, new in zip(before, after)):
+            raise ValueError("Una rueda no avanzó según su encoder.")
+        return after
+
+    def claw(self, pwm, ms):
+        s = self.session
+        if s.free <= s.reserve or time.monotonic() >= self.deadline:
+            raise ValueError("Garra bloqueada por margen o tiempo de prueba.")
+        # El margen inicial debe cubrir todo el barrido de la garra y la pieza.
+        s.send(f"gm {pwm} {ms}", ms / 1000 + .15)
+        if "# PARADO" not in s.send("p"):
+            raise RuntimeError("La MegaPi no confirmó la parada de la garra.")
+
+    def run(self):
+        s = self.session
+        if s.free <= s.reserve + s.speed * self.ms / 1000 + s.coast:
+            raise ValueError("Registra un margen medido para toda la prueba antes de arrancar.")
+        self.deadline = time.monotonic() + 90
+        s.log("auto fase", "preparación")
+        state = s.send("estado", .55)
+        orientation = next((m for line in state if (m := re.search(r"^# Garra: SLOT3 .* sentido=(-?1)\s", line))), None)
+        if orientation is None:
+            raise RuntimeError("Falta el sentido de la garra en el estado de MegaPi.")
+        pwm_open = 150 * int(orientation[1])
+        position = self.encoders(state)
+        s.log("auto visión", json.loads(s.camera(f"modo?m={self.mode}&c={self.vision_color}", timeout=1)))
+        self.floor(("blanco",))
+        s.log("auto fase", "aproximación")
+        while not self.near_piece():
+            position = self.advance(position, ("blanco",))
+        self.floor(("blanco",))
+        s.log("auto fase", "cierre")
+        self.claw(-pwm_open, self.close)
+        origin = position = self.encoders(s.send("estado"))
+
+        s.log("auto fase", "traslado")
+        while True:
+            errors = [goal - (current - start) for goal, current, start in zip(self.target, position, origin)]
+            if all(abs(error) <= self.tol for error in errors):
+                break
+            if any(error <= self.tol for error in errors):
+                raise ValueError("Las ruedas no llegaron juntas a sus metas. Ajusta la recta o reduce el pulso.")
+            position = self.advance(position, ("blanco", self.color))
+        self.floor((self.color,))
+        s.log("auto fase", "suelta")
+        self.claw(pwm_open, self.release)
+        s.log("auto resultado", "Suelta ejecutada. Verifica que la pieza quedó de pie y dentro del triángulo.")
+
 
 def number(value, low, high):
     n = int(value)
@@ -331,6 +555,21 @@ def practice(folder, demo):
             camera = subprocess.Popen([sys.executable,"vision_server.py","--sin-serial","--web","--config",str(run_path)],
                                       cwd=VISION, stdout=out,stderr=out)
             stack.callback(stop_process,camera)
+            # Importar OpenCV en frío puede tardar varios segundos en la Pi.
+            limit = time.monotonic() + 45
+            while time.monotonic() < limit:
+                if camera.poll() is not None:
+                    raise RuntimeError("Visión terminó durante el arranque. Revisa vision.log.")
+                try:
+                    frame = s.camera("raw", timeout=3)
+                    if frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"):
+                        break
+                except OSError:
+                    pass
+                time.sleep(.25)
+            else:
+                raise RuntimeError("Visión no entregó un fotograma durante el arranque. Revisa vision.log.")
+            s.log("visión lista", "Primer fotograma recibido antes de habilitar la consola.")
             stack.callback(lambda: durable(folder/"vision-despues.json",cfg_path.read_bytes()))
         print(HELP)
         while True:

@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from pista_uvm import Session, measured_geometry
+from pista_uvm import Session, StraightTrial, measured_geometry
 
 
 def reading(side,color,conf=4):
@@ -29,6 +29,8 @@ class Port:
             self.responses = list(self.moving)
         elif cmd == "estado":
             self.responses = ["# Garra: SLOT3 canal B"]
+        elif cmd == "p":
+            self.responses = ["# PARADO"]
         else:
             self.responses = []
 
@@ -90,6 +92,67 @@ class PracticeTests(unittest.TestCase):
             self.s.command("margen 80 20 10 1")
             self.s.command("w 750")
         self.assertEqual(self.s.free,0)
+
+    def test_auto_propagates_stop_instead_of_advancing_to_next_phase(self):
+        self.s.port = Port([reading("DER", "negro")])
+        now = iter(i * .01 for i in range(5000))
+        with patch("pista_uvm.time.monotonic", side_effect=lambda: next(now)):
+            self.s.command("margen 80 20 10 1")
+            with self.assertRaisesRegex(ValueError, "negro"):
+                self.s.drive("m 80 80 200", 200, ("azul",))
+        self.assertEqual(self.s.free, 0)
+        self.assertEqual(self.s.port.commands[-1], "p")
+
+
+class StraightTrialTests(unittest.TestCase):
+    def setUp(self):
+        self.session = Mock(spec=Session)
+        self.session.free, self.session.reserve = 80, 10
+        self.session.speed, self.session.coast = 20, 1
+        self.session.camera.return_value = b"{}"
+        self.trial = StraightTrial(self.session, "amarillo torre 150 12 65 260 5 7 1450 680 60 60 5".split())
+
+    @staticmethod
+    def state(left, right):
+        return [f"# Encoders: izq={left} der={right}", "# Garra: SLOT3 canal B  sentido=1  abrir pwm=150"]
+
+    def setup_run(self, final_right=80, target_floor="amarillo"):
+        initial = [reading(side, "blanco") for side in ("IZQ", "DER")] * 2
+        target = [reading(side, target_floor) for side in ("IZQ", "DER")] * 2
+        self.session.stream.side_effect = [initial, initial, target]
+        self.session.send.side_effect = [self.state(0, 0), [], ["# PARADO"], self.state(20, 20), [], ["# PARADO"]]
+        self.session.drive.side_effect = [self.state(20, 20), self.state(50, 50), self.state(80, final_right)]
+        self.trial.near_piece = Mock(side_effect=[False, True])
+
+    def test_cycle_waits_for_both_wheels_and_target_floor(self):
+        self.setup_run()
+        self.trial.run()
+        commands = [entry.args[0] for entry in self.session.send.call_args_list]
+        self.assertEqual(commands, ["estado", "gm -150 1450", "p", "estado", "gm 150 680", "p"])
+        self.assertEqual(self.session.drive.call_count, 3)
+
+    def test_release_blocked_by_wrong_floor_or_one_lagging_wheel(self):
+        for right, color in ((80, "blanco"), (65, "amarillo")):
+            with self.subTest(right=right, color=color):
+                self.session.reset_mock()
+                self.setup_run(final_right=right, target_floor=color)
+                with self.assertRaises(ValueError):
+                    self.trial.run()
+                self.assertNotIn("gm 150 680", [entry.args[0] for entry in self.session.send.call_args_list])
+
+    def test_camera_and_echo_must_agree_before_closing(self):
+        detection = {"tipo": "vision", "found": 1, "modo": "TORRE_REC", "color": "TORRE_REC",
+                     "ex": 2, "ey": 265, "confianza": 80}
+        items = [dict(detection, t_epoch=t) for t in (1.1, 1.2)]
+        self.session.camera.return_value = json.dumps({"items": items})
+        for echo, expected in (("6.0", True), ("9.0", None)):
+            self.session.send.return_value = [f"# Ultrasonico (P7): {echo} cm"]
+            with patch("pista_uvm.time.time", side_effect=[1, 2, 2]):
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, "distancia de cierre"):
+                        self.trial.near_piece()
+                else:
+                    self.assertTrue(self.trial.near_piece())
 
 
 if __name__ == "__main__":
