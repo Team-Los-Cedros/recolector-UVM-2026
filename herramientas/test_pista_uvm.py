@@ -104,6 +104,15 @@ class PracticeTests(unittest.TestCase):
                 self.assertEqual(commands[commands.index("m 80 80 250")+1],"p")
                 self.assertEqual(self.s.free,0)
 
+    def test_ronda_termina_lectura_previa_con_ambos_tcs(self):
+        self.s.port = Port([])
+        lines = [reading("IZQ", "blanco"), reading("IZQ", "blanco"),
+                 reading("DER", "blanco"), reading("DER", "negro")]
+        self.s.port.readline = Mock(side_effect=[line.encode() for line in lines])
+        received = self.s.send("t", .34, floor_pair=True)
+        self.assertEqual(received, lines[:3])
+        self.assertEqual(self.s.port.readline.call_count, 3)
+
     def test_loss_of_tcs_stream(self):
         self.s.port = Port([])
         now = iter(i*.01 for i in range(5000))

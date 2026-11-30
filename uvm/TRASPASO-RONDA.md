@@ -38,3 +38,47 @@ El código principal está en [ronda_uvm.py](../herramientas/ronda_uvm.py). Incl
 1. Leer `AGENTS.md` y confirmar en `1080P Web Camera` (DirectShow) que la pista está despejada (sin caja sobre el amarillo) y el robot bien centrado en blanco limpio dentro de la salida.
 2. Con el operador junto al interruptor, abrir **RONDA.cmd** y dar la salida con el botón físico tras **LISTO PARA PULSAR**.
 3. Verificar primero la alineación fina sin oscilación sobre la pieza azul, luego cierre (`P7 <= 6 cm`), sujeción con máscara durante el giro con carga y finalmente la primera entrega real (pieza de pie y completamente dentro del triángulo azul). Contrastar el contador con el video externo.
+
+---
+
+## Diagnóstico de la Corrida 5 (`ronda-20261130-020905-039335` · 30 nov 2026, 02:09)
+
+**Resultado:** Completó los **5 minutos completos (352,5 s) sin ningún aborto por fallo de sensores**, pero **0 entregas** (`{'amarillo': 0, 'verde': 0, 'rojo': 0, 'azul': 0}`). Logró agarrar 6 piezas (3 rojas, 3 verdes), pero soltó todas a los 4–17 s antes de llegar al triángulo destino.
+
+### Problemas detectados en la bitácora y causas raíz
+
+1. **Abría la garra (`ga`) repetidamente sin haberla cerrado nunca:**
+   - Hubo **19 capturas fallidas antes de `gc`** (`"La pieza cambió antes del cierre"` ×13, `"Pieza en las mordazas pero eco lejano"` ×5, `"Cierre sin coincidencia"` ×1).
+   - El bloque `except ValueError` en `ronda_uvm.py` enviaba `ga` (1555 ms a PWM 255) **incondicionalmente**, incluso cuando nunca se ejecutó `gc`.
+   - **Mejora:** Llevar estado `jaw_closed` (`True` solo tras `gc`, `False` tras `ga`) y solo abrir si realmente está cerrada.
+
+2. **Captura demasiado lenta (~2,5 s antes de cerrar) y exigente:**
+   - Antes de cerrar, `final_approach` + `capture` hacían hasta **9 lecturas de `u`** + `floor()` bloqueante (`p` + `t` 520 ms + `p`) + relectura de cámara. En esos 2,5 s la caja de detección cambiaba >12 px y abortaba el cierre.
+   - Si la cámara veía `bottom >= 265` pero P7 medía >8 cm, fallaba con `"eco lejano"` en vez de avanzar suavemente unos centímetros más.
+   - **Mejora:** Reducir el cierre a <0,3 s (1 sola lectura opcional de P7, sin `floor()` bloqueante), y si `6 < P7 <= 16 cm`, acercar suavemente hasta entrar en rango.
+
+3. **Falsa pérdida de pieza en traslado (soltó las 6 piezas agarradas):**
+   - En `139,73 s`, la pieza roja seguía claramente en las mordazas (`objetos: [['rojo', 233, 242, 158, 118]]`), pero `view.held(self.templates)` (`cv2.matchTemplate` con máscara y umbral 0,72) falló 3 frames seguidos por cambio de sombra/rotación y ordenó `ga`, tirando la pieza sobre el blanco.
+   - **Mejora:** Reemplazar `cv2.matchTemplate` en traslado por verificación rápida de **fracción de píxeles del color capturado dentro de la ROI entre mordazas** (`map[190:355, 220:420] == color`) + P7 opcional (`<= 7 cm` si sano). Mucho más robusto a luz/rotación y ~400× más rápido.
+
+4. **Lazo muy lento (~3 FPS sin carga, ~1,4 FPS con carga) — cuello de botella en el código del robot:**
+   - Medido en `bitacora.jsonl`: `dt` mediano = **0,334 s** (`p90 = 1,500 s`, `max = 6,085 s`). Con carga subía a **~0,72 s por fotograma**.
+   - Causas en la Raspberry Pi 3B:
+     - `cv2.matchTemplate` en 3 escalas con máscara consume **~350–400 ms por frame** en CPU ARM.
+     - `View` + `labels()` + `findContours` + `cv2.imencode('.jpg')` para el monitor a resolución completa `640×360` consumen ~250 ms/frame.
+     - `Session.log()` llama a `os.fsync()` en **cada línea** (2778 `fsync` a la tarjeta SD durante la corrida).
+     - `urlopen("http://127.0.0.1:8080/raw")` abre y cierra un socket TCP nuevo cada frame.
+   - **Mejora para el próximo chat:**
+     - Quitar `matchTemplate` del lazo continuo.
+     - Procesar `labels()` y `View` en `320×180` mediante `cv2.resize` interno sobre el fotograma completo de `640×360` (sin reducir la resolución de captura de cámara ni recortar el campo de visión/FOV) y actualizar el JPEG del monitor a ~3–4 Hz en hilo aparte.
+     - Eliminar `os.fsync()` por evento en `bitacora.jsonl` (solo `flush` periódico).
+     - Reutilizar conexión HTTP (`http.client.HTTPConnection` keep-alive) o leer frames en memoria compartida/hilo lector.
+
+5. **Falsos avisos de `"TCS sin flujo"` y 28 evasiones de marco:**
+   - Las pausas de `ga` (1,55 s) y `evade_border` (1,0 s) disparaban el timeout de 2,5 s de `tcs_seen_at`, generando ~150 logs falsos de `sin flujo` / `recuperado`.
+   - **Mejora:** Reiniciar `tcs_seen_at` al salir de cualquier maniobra bloqueante (`ga`/`gc`/`evade_border`) y subir el umbral de degradación para no disparar `rt` por una lectura puntual con confianza 1,5–2,0 sobre reflejos.
+
+### Plan para el próximo chat
+1. Optimizar el lazo de visión en `ronda_uvm.py` y `pista_uvm.py` para pasar de ~1,4–3 FPS a **≥ 10–15 FPS reales** en la Pi 3B.
+2. Corregir `jaw_closed`, cierre rápido sin 9 lecturas de P7, y detección de carga por color en mordazas (en lugar de `matchTemplate`).
+3. Probar en pista y medir FPS reales y primera entrega completa.

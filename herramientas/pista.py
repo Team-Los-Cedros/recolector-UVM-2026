@@ -4,6 +4,7 @@ from datetime import datetime
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -30,13 +31,20 @@ def record_round(folder, device):
     diagnostic = folder / "ffmpeg.log"
     with diagnostic.open("wb") as log:
         try:
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg is None:
+                try:
+                    from imageio_ffmpeg import get_ffmpeg_exe
+                except ImportError:
+                    raise FileNotFoundError("FFmpeg no está en el PATH y falta imageio-ffmpeg") from None
+                ffmpeg = get_ffmpeg_exe()
             return subprocess.Popen(
-                ["ffmpeg", "-f", "dshow", "-i", f"video={device}", "-an", "-c:v",
+                [ffmpeg, "-f", "dshow", "-i", f"video={device}", "-an", "-c:v",
                  "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(video)],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
                 creationflags=NEW_PROCESS_GROUP,
             )
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:
             print(f"Video externo no disponible ({exc}). La bitácora sigue activa.", flush=True)
             return None
 
@@ -48,6 +56,7 @@ def run_round(ssh, host, folder, device):
     print("Pista despejada, garra abierta y operador junto al interruptor.", flush=True)
     print("Cuando aparezca LISTO PARA PULSAR, mantén el botón un segundo y suéltalo.", flush=True)
     print("Registro en esta PC:", folder, flush=True)
+    print("Visión de ronda: http://127.0.0.1:18081/ (abre al estar LISTO PARA PULSAR)", flush=True)
     try:
         with (folder / "consola.txt").open("xb") as log, subprocess.Popen(
             ssh, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -126,6 +135,7 @@ def main():
     command = ["ssh","-T",*SSH_OPTIONS,"-L","127.0.0.1:18080:127.0.0.1:8080",
                host,"python3 -u "+remote]
     if args.modo == "ronda":
+        command[1:1] = ["-L", "127.0.0.1:18081:127.0.0.1:8082"]
         command[-1] += " --ronda"
         return run_round(command, host, BASE / ("ronda-" + stamp),
                          None if args.sin_video else args.camara)

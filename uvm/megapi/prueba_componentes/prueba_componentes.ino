@@ -235,11 +235,15 @@ public:
   uint8_t id = 0;
   uint16_t c = 0, r = 0, g = 0, b = 0;
   uint16_t errores = 0;
+  uint8_t fallosSeguidos = 0;
 
   bool begin(uint8_t atime, uint8_t ganancia)
   {
+    _atime = atime;
+    _ganancia = ganancia;
     _bus.begin();
     ok = false;
+    fallosSeguidos = 0;
     if (!_bus.leerRegs(TCS_ADDR, TCS_CMD | TCS_ID, &id, 1)) return false;
     // 0x44 = TCS34721/34725, 0x4D = TCS34723/34727. Algunos clones dan otro valor:
     // se acepta igual y solo se informa.
@@ -259,9 +263,14 @@ public:
     if (!_bus.leerRegs(TCS_ADDR, TCS_CMD | TCS_AUTOINC | TCS_CDATAL, d, 8)) {
       errores++;
       ok = false;
+      if (++fallosSeguidos >= 3) {
+        fallosSeguidos = 0;
+        begin(_atime, _ganancia);
+      }
       return false;
     }
     ok = true;
+    fallosSeguidos = 0;
     c = d[0] | (d[1] << 8);
     r = d[2] | (d[3] << 8);
     g = d[4] | (d[5] << 8);
@@ -284,6 +293,8 @@ public:
 private:
   I2CSoft _bus;
   uint32_t _cuentaMax = 10240;
+  uint8_t _atime = 0xF6;
+  uint8_t _ganancia = 1;
 };
 
 SensorColor tcs[2] = {
@@ -335,6 +346,8 @@ float gyroBias = 0, rumbo = 0, wPrev = 0;
 bool  gyroOk = false;
 uint32_t tGyro = 0;
 uint16_t gyroErr = 0;
+uint8_t gyroFallosSeguidos = 0;
+uint32_t tReinitGyro = 0;
 
 bool mpuEscribir(uint8_t reg, uint8_t v)
 {
@@ -371,6 +384,25 @@ bool calibrarGyro()
   return true;
 }
 
+bool reanudarGyroRapido()
+{
+  Wire.begin();
+  Wire.setClock(400000UL);
+  Wire.setWireTimeout(4000UL, true);
+  if (!mpuEscribir(0x6B, 0x01)) { gyroOk = false; return false; }
+  mpuEscribir(0x1A, 0x02);   // DLPF 98 Hz
+  mpuEscribir(0x19, 0x00);
+  mpuEscribir(0x1B, 0x08);   // +-500 grados/s -> 65,5 LSB por grado/s
+  int16_t z;
+  gyroOk = mpuLeerZ(z);
+  if (gyroOk) {
+    gyroFallosSeguidos = 0;
+    wPrev = 0;
+    tGyro = micros();
+  }
+  return gyroOk;
+}
+
 void iniciarGyro()
 {
   Wire.begin();
@@ -385,16 +417,32 @@ void iniciarGyro()
     delay(50);
     gyroOk = calibrarGyro();
   }
+  gyroFallosSeguidos = 0;
+  tReinitGyro = millis();
   Serial.println(gyroOk ? F("# Giroscopio: OK") : F("# Giroscopio: NO RESPONDE"));
 }
 
 void actualizarGyro()
 {
-  if (!gyroOk) return;
+  if (!gyroOk) {
+    if (millis() - tReinitGyro >= 3000UL) {
+      tReinitGyro = millis();
+      reanudarGyroRapido();
+    }
+    return;
+  }
   uint32_t ahora = micros();
   if (ahora - tGyro < 2000UL) return;
   int16_t z;
-  if (!mpuLeerZ(z)) { gyroErr++; return; }
+  if (!mpuLeerZ(z)) {
+    gyroErr++;
+    if (++gyroFallosSeguidos >= 15 && millis() - tReinitGyro >= 3000UL) {
+      tReinitGyro = millis();
+      reanudarGyroRapido();
+    }
+    return;
+  }
+  gyroFallosSeguidos = 0;
   float dt = (ahora - tGyro) * 1e-6f;
   if (dt > 0.05f) dt = 0.05f;
   tGyro = ahora;
@@ -631,6 +679,7 @@ void ayuda()
     " m <izq> <der> <ms>  mover ruedas (pwm -255..255, + = adelante)\n"
     " e                 ver encoders en vivo     er  poner a cero\n"
     " y                 ver giroscopio en vivo   yc  recalibrar (quieto)\n"
+    " rt / ry / ryf     reiniciar TCS / gyro completo / gyro rapido\n"
     "--- Ultrasonico (P7) ---\n"
     " u                 medir una vez en cm\n"
     " uv                activar/desactivar lecturas en vivo\n"
@@ -747,6 +796,15 @@ void ejecutar(char *linea)
   else if (!strcmp(cmd, "y")) verGyro = !verGyro;
   else if (!strcmp(cmd, "yc")) {
     Serial.println(calibrarGyro() ? F("# Giro calibrado") : F("# Giro: FALLO"));
+  }
+  else if (!strcmp(cmd, "rt")) {
+    iniciarTCS();
+  }
+  else if (!strcmp(cmd, "ry")) {
+    iniciarGyro();
+  }
+  else if (!strcmp(cmd, "ryf")) {
+    Serial.println(reanudarGyroRapido() ? F("# Giroscopio: OK") : F("# Giroscopio: NO RESPONDE"));
   }
   else if (!strcmp(cmd, "u")) imprimirUltrasonico();
   else if (!strcmp(cmd, "uv")) verUltra = !verUltra;

@@ -2,6 +2,8 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
@@ -15,12 +17,13 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.request import urlopen
 
 VISION = Path("/home/pi/WRO-RM-2026/vision")
 COLORS = "blanco amarillo verde rojo azul negro".split()
 HELP = """
 Lecturas: estado | piso | eco | cal | cero (encoders)
+Medición: marca = iniciar tramo | medir = ver grados de cada rueda desde la marca.
+Con marca activa, cada pulso w/s/a/d informa la medida acumulada.
 Calibrar: c COLOR [i|d] | gt MS_ABRIR MS_CERRAR | gp PWM_ABRIR PWM_CERRAR PWM_SUJETAR
           tg 1|4|16|60 | tt MS | guardar (EEPROM)
 Borde: margen LIBRE_CM VELOCIDAD_MAX_CM_S RESERVA_CM INERCIA_CM (medidos)
@@ -32,6 +35,26 @@ Autonomía: auto COLOR pieza|torre PULSO_MS EX_MAX CONF_MIN EY_CIERRE
 Cámara: ver COLOR|torre | muestra | foto | geometria CX Y1:MM1 Y2:MM2 Y3:MM3 ... (cerca a lejos)
 Registro: nota TEXTO | ayuda | fin
 """
+
+def parse_floor_line(line):
+    """Analiza una línea TCS sin abortar. Devuelve (side, color, conf, ok, border, reason) o None."""
+    if not line.startswith("TCS "):
+        return None
+    side_m = re.match(r"TCS (IZQ|DER)\b", line)
+    side = side_m[1] if side_m else "?"
+    if "SATURADO" in line:
+        return side, None, 0.0, False, False, f"{side} saturado"
+    match = re.fullmatch(r"TCS (IZQ|DER) C=\d+ .* -> (\w+) \(conf ([\d.]+)\)", line)
+    if not match:
+        return side, None, 0.0, False, False, "Lectura de piso inválida: " + line
+    side, color, conf = match.groups()
+    conf_val = float(conf)
+    if color not in COLORS or conf_val <= 2:
+        return side, None, conf_val, False, False, f"{side} {color} confianza {conf}"
+    if color == "negro":
+        return side, "negro", conf_val, True, True, f"{side} negro confianza {conf}"
+    return side, color, conf_val, True, False, ""
+
 
 def floor_color(line):
     match = re.fullmatch(r"TCS (IZQ|DER) C=\d+ .* -> (\w+) \(conf ([\d.]+)\)", line)
@@ -70,6 +93,70 @@ def durable(path, data):
             os.close(directory)
 
 
+class RoundMonitor(ThreadingHTTPServer):
+    """Sirve la última imagen analizada en la ronda desde el túnel SSH."""
+    frame = None
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 8082), RoundMonitorHandler)
+
+
+class RoundMonitorHandler(BaseHTTPRequestHandler):
+    PAGE = """<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Visión de ronda UVM</title>
+<style>body{margin:2rem;background:#141414;color:#eee;font:1rem system-ui}
+img{display:block;width:min(100%,960px);height:auto;background:#252525}</style>
+<h1>Visión de ronda UVM</h1>
+<p id="status">Esperando la primera observación…</p>
+<img id="frame" width="640" height="360" alt="Cámara del robot con detecciones">
+<script>
+const frame = document.getElementById('frame');
+const statusLine = document.getElementById('status');
+async function refresh() {
+  try {
+    const response = await fetch('/frame.jpg', {cache:'no-store'});
+    if (response.ok) {
+      const next = URL.createObjectURL(await response.blob());
+      if (frame.src) URL.revokeObjectURL(frame.src);
+      frame.src = next;
+      statusLine.textContent = 'Última observación de la ronda. Recuadro amarillo: primera candidata.';
+    } else {
+      statusLine.textContent = 'Esperando la primera observación…';
+    }
+  } catch {
+    statusLine.textContent = 'Conexión con la ronda cerrada.';
+  }
+  setTimeout(refresh, 300);
+}
+refresh();
+</script></html>""".encode()
+
+    def do_GET(self):
+        if self.path == "/":
+            body, content_type = self.PAGE, "text/html; charset=utf-8"
+        elif self.path == "/frame.jpg":
+            body, content_type = self.server.frame, "image/jpeg"
+            if body is None:
+                self.send_response(204)
+                self.end_headers()
+                return
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def log_message(self, format, *args):
+        pass
+
+
 class Session:
     def __init__(self, folder, port=None):
         self.folder = folder
@@ -77,34 +164,91 @@ class Session:
         self.start = time.monotonic()
         self.floor = {}
         self.free = 0.0
+        self.encoder_origin = None
         self.speed = self.reserve = self.coast = 0.0
         self.journal = folder / "bitacora.jsonl"
         self.autonomous = False
         self.holding = False
         self.round_active = False
+        self.tcs_streaming = False
+        self.monitor = None
+        self.camera_host = "127.0.0.1"
+        self.camera_port = 8080
+        self._log_fp = None
+        self._log_pending = 0
+        self._log_last_flush = self.start
+        self._http_conn = None
+
+    def flush_log(self, *, sync=False, close=False):
+        if self._log_fp is not None and not self._log_fp.closed:
+            try:
+                self._log_fp.flush()
+                if sync:
+                    os.fsync(self._log_fp.fileno())
+            finally:
+                if close:
+                    self._log_fp.close()
+                    self._log_fp = None
+            self._log_pending = 0
+            self._log_last_flush = time.monotonic()
+
+    def close(self):
+        self.flush_log(sync=True, close=True)
+        if self._http_conn is not None:
+            try:
+                self._http_conn.close()
+            except OSError:
+                pass
+            self._http_conn = None
 
     def log(self, event, value):
+        now = time.monotonic()
         record = {"hora": datetime.now().astimezone().isoformat(timespec="milliseconds"),
-                  "seg": round(time.monotonic()-self.start, 3), "evento": event, "dato": value}
-        with self.journal.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+                  "seg": round(now - self.start, 3), "evento": event, "dato": value}
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        if self.round_active:
+            if self._log_fp is None or self._log_fp.closed:
+                self._log_fp = self.journal.open("a", encoding="utf-8", buffering=8192)
+                self._log_pending = 0
+                self._log_last_flush = now
+            self._log_fp.write(line)
+            self._log_pending += 1
+            if self._log_pending >= 20 or now - self._log_last_flush >= 1.0:
+                self._log_fp.flush()
+                self._log_pending = 0
+                self._log_last_flush = now
+        else:
+            if self._log_fp is not None and not self._log_fp.closed:
+                self._log_fp.write(line)
+                self.flush_log(sync=False, close=True)
+            else:
+                with self.journal.open("a", encoding="utf-8") as f:
+                    f.write(line)
         print(f"[{record['seg']:.1f}s] {event} > {value}", flush=True)
 
-    def send(self, cmd, wait=.4):
+    def send(self, cmd, wait=.4, *, floor_pair=False):
         self.log("TX", cmd)
+        if cmd == "p":
+            self.tcs_streaming = False
+        elif cmd == "t":
+            self.tcs_streaming = not self.tcs_streaming
         if self.port is None:
             return []
         self.port.write((cmd + "\n").encode())
         end = time.monotonic() + wait
         lines = []
+        sides = set()
         while time.monotonic() < end:
             line = self.port.readline().decode(errors="replace").strip()
             if line:
                 lines.append(line)
+                if floor_pair and line.startswith(("TCS IZQ ", "TCS DER ")):
+                    sides.add(line[4:7])
+                    if len(sides) == 2:
+                        break
                 if self.round_active and ((cmd == "p" and line == "# PARADO")
-                                          or (cmd == "estado" and line.startswith("# Garra: SLOT3"))):
+                                          or (cmd == "estado" and line.startswith("# Garra: SLOT3"))
+                                          or (cmd == "u" and line.startswith("# Ultrasonico (P7):"))):
                     break
         self.log("RX", "\n".join(lines))
         if self.autonomous:
@@ -153,7 +297,7 @@ class Session:
         try:
             if allowed is not None and not hold and "# PARADO" not in stopped:
                 raise RuntimeError("La MegaPi no confirmó la parada inicial.")
-            initial = self.send("t", .34 if round_guard else .55)
+            initial = self.send("t", .34, floor_pair=True) if round_guard else self.send("t", .55)
             for line in initial:
                 reason = observe(line)
                 if reason:
@@ -216,9 +360,97 @@ class Session:
             raise RuntimeError("Sin estado de la MegaPi después del pulso.")
         return state
 
+    def set_tcs_stream(self, enabled):
+        want = bool(enabled)
+        if self.tcs_streaming == want:
+            return []
+        return self.send("t", .18 if want else .08, floor_pair=want)
+
+    def motor_stream(self, left, right, ms):
+        """Actualiza PWM de ruedas con watchdog sin detener entre fotogramas."""
+        cmd = f"m {int(left)} {int(right)} {int(ms)}"
+        if self.port is not None:
+            self.port.write((cmd + "\n").encode())
+        return cmd
+
+    def stop_drive(self):
+        """Detiene la tracción conservando la fuerza de sujeción de la garra si hay carga."""
+        if self.holding:
+            return self.send("m 0 0 20", .08)
+        return self.send("p", .25)
+
+    def drain_serial(self, max_lines=32):
+        """Lee líneas ya disponibles del puerto serial sin bloquear el lazo de cámara."""
+        if self.port is None:
+            return []
+        lines = []
+        waiting = getattr(self.port, "in_waiting", None)
+        if isinstance(waiting, int):
+            while self.port.in_waiting > 0 and len(lines) < max_lines:
+                raw = self.port.readline()
+                if not isinstance(raw, (bytes, bytearray)) or not raw:
+                    break
+                line = raw.decode(errors="replace").strip()
+                if line:
+                    lines.append(line)
+        else:
+            for _ in range(max_lines):
+                raw = self.port.readline()
+                if not isinstance(raw, (bytes, bytearray)) or not raw:
+                    break
+                line = raw.decode(errors="replace").strip()
+                if line:
+                    lines.append(line)
+        if lines and self.autonomous:
+            check_restart(lines)
+        return lines
+
+    def query_state_live(self, wait=.22):
+        """Consulta encoders/giroscopio/garra sin detener las ruedas."""
+        return self.send("estado", wait)
+
     def camera(self, url, timeout=5):
-        with urlopen("http://127.0.0.1:8080/" + url, timeout=timeout) as r:
-            return r.read()
+        path = "/" + url.lstrip("/")
+        last_exc = None
+        for attempt in range(2):
+            try:
+                if self._http_conn is None:
+                    self._http_conn = http.client.HTTPConnection(
+                        self.camera_host, self.camera_port, timeout=timeout)
+                else:
+                    self._http_conn.timeout = timeout
+                    if self._http_conn.sock is not None:
+                        self._http_conn.sock.settimeout(timeout)
+                self._http_conn.request("GET", path, headers={"Connection": "keep-alive"})
+                resp = self._http_conn.getresponse()
+                data = resp.read()
+                if resp.status >= 400:
+                    raise OSError(f"HTTP {resp.status} en {path}")
+                return data
+            except (http.client.HTTPException, OSError) as exc:
+                last_exc = exc
+                if self._http_conn is not None:
+                    try:
+                        self._http_conn.close()
+                    except OSError:
+                        pass
+                    self._http_conn = None
+                if attempt == 1:
+                    if isinstance(exc, OSError):
+                        raise
+                    raise OSError(f"Error HTTP en {path}: {exc}") from exc
+        raise OSError(str(last_exc))
+
+    def measure_encoders(self, state, *, mark=False):
+        try:
+            left, right = StraightTrial.encoders(state)
+        except RuntimeError as exc:
+            raise ValueError("Sin lectura de ambos encoders. Reintenta con el robot conectado.") from exc
+        if mark:
+            self.encoder_origin = (left, right)
+        left -= self.encoder_origin[0]
+        right -= self.encoder_origin[1]
+        self.log("tramo encoder", {"izq_grados": round(left, 2), "der_grados": round(right, 2)})
 
     def command(self, line):
         self.log("operador", line)
@@ -228,6 +460,10 @@ class Session:
             return
         if cmd == "ayuda":
             print(HELP)
+        elif cmd in ("marca", "medir") and not values:
+            if cmd == "medir" and self.encoder_origin is None:
+                raise ValueError("Escribe marca al inicio del tramo.")
+            self.measure_encoders(self.send("estado"), mark=cmd == "marca")
         elif cmd == "margen" and len(values) == 4:
             free, speed, reserve, coast = map(float, values)
             if not all(math.isfinite(v) and v > 0 for v in (free,speed,reserve,coast)) or free <= reserve:
@@ -239,7 +475,7 @@ class Session:
                 if values not in ([], ["boton"]):
                     raise ValueError("Usa ronda o ronda boton.")
                 from ronda_uvm import Round
-                trial = Round(self)
+                trial = Round(self, self.monitor)
             else:
                 trial = StraightTrial(self, values)
             if self.port is None:
@@ -259,6 +495,7 @@ class Session:
                     self.round_active = False
                     self.autonomous = False
                     self.free = 0
+                    self.flush_log(sync=True, close=True)
                     if "# PARADO" not in self.send("p"):
                         raise RuntimeError("Parada sin confirmación. Comprueba el robot físicamente.")
                 if abort is not None:
@@ -266,8 +503,8 @@ class Session:
                     return False
         elif cmd in ("w","s","a","d","abrir","cerrar") and len(values) <= 1:
             ms = number(values[0] if values else 150, 20, 750)
-            movement = {"w":"m 80 80", "s":"m -80 -80", "a":"m -80 80",
-                        "d":"m 80 -80", "abrir":"gm 150", "cerrar":"gm -150"}
+            movement = {"w":"m 80 80", "s":"m -80 -80", "a":"m 80 -80",
+                        "d":"m -80 80", "abrir":"gm 150", "cerrar":"gm -150"}
             pulse = f"{movement[cmd]} {ms}"
             if cmd in ("abrir","cerrar"):
                 if self.free <= self.reserve:
@@ -276,7 +513,9 @@ class Session:
                 self.free = 0  # Cambió el contorno físico de las mordazas.
                 self.send("estado")
             else:
-                self.drive(pulse, ms)
+                state = self.drive(pulse, ms)
+                if self.encoder_origin is not None:
+                    self.measure_encoders(state)
         elif cmd == "eco" and not values:
             lines = self.stream("uv")
             cm = [float(m[1]) for s in lines if (m := re.search(r"P7\): ([\d.]+) cm", s))]
@@ -286,6 +525,8 @@ class Session:
         elif cmd == "piso" and not values:
             self.stream("t")
         elif cmd in ("cal","estado","p","cero") and not values:
+            if cmd == "cero":
+                self.encoder_origin = None
             self.send("er" if cmd == "cero" else cmd)
         elif cmd == "guardar" and not values:
             result = self.send("guardar", 1)
@@ -506,6 +747,7 @@ def stop_process(proc):
 def practice(folder, demo, *, ronda=False):
     s = Session(folder)
     with ExitStack() as stack:
+        stack.callback(s.close)
         if demo:
             durable(folder/"config-demo.json", b'{"camara":{"ancho":640,"alto":360},"geometria":{}}')
             print("DEMO: registra órdenes. Las lecturas y fotos requieren el robot.")
@@ -576,6 +818,15 @@ def practice(folder, demo, *, ronda=False):
             s.log("visión lista", "Primer fotograma recibido antes de habilitar la consola.")
             stack.callback(lambda: durable(folder/"vision-despues.json",cfg_path.read_bytes()))
         if ronda:
+            if not demo:
+                try:
+                    s.monitor = stack.enter_context(RoundMonitor())
+                except OSError as exc:
+                    s.log("aviso", f"Monitor de ronda no disponible: {exc}")
+                if s.monitor:
+                    threading.Thread(target=s.monitor.serve_forever, daemon=True).start()
+                    stack.callback(s.monitor.shutdown)
+                    s.log("monitor", "Visión de ronda lista en http://127.0.0.1:18081/")
             completed = s.command("ronda boton")
             s.log("fin","sesión cerrada")
             return int(completed is False)
