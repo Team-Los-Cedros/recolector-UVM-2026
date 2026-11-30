@@ -13,6 +13,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import urlopen
 
@@ -262,6 +263,7 @@ class Session:
                         raise RuntimeError("Parada sin confirmación. Comprueba el robot físicamente.")
                 if abort is not None:
                     self.log(cmd + " abortado", abort)
+                    return False
         elif cmd in ("w","s","a","d","abrir","cerrar") and len(values) <= 1:
             ms = number(values[0] if values else 150, 20, 750)
             movement = {"w":"m 80 80", "s":"m -80 -80", "a":"m -80 80",
@@ -501,7 +503,7 @@ def stop_process(proc):
             proc.wait()
 
 
-def practice(folder, demo):
+def practice(folder, demo, *, ronda=False):
     s = Session(folder)
     with ExitStack() as stack:
         if demo:
@@ -524,7 +526,9 @@ def practice(folder, demo):
             if active:
                 stack.callback(subprocess.run, ["sudo","-n","systemctl","start","wro-vision"], check=True)
                 subprocess.run(["sudo","-n","systemctl","stop","wro-vision"], check=True)
-            if shutil.which("avrdude"):
+            if ronda:
+                s.log("respaldo", "Ronda rápida: se guardan las lecturas de estado y cal.")
+            elif shutil.which("avrdude"):
                 backup = folder/"eeprom-antes.hex"
                 try:
                     read = subprocess.run(["avrdude","-p","m2560","-c","wiring","-P",device,"-b","115200",
@@ -571,6 +575,10 @@ def practice(folder, demo):
                 raise RuntimeError("Visión no entregó un fotograma durante el arranque. Revisa vision.log.")
             s.log("visión lista", "Primer fotograma recibido antes de habilitar la consola.")
             stack.callback(lambda: durable(folder/"vision-despues.json",cfg_path.read_bytes()))
+        if ronda:
+            completed = s.command("ronda boton")
+            s.log("fin","sesión cerrada")
+            return int(completed is False)
         print(HELP)
         while True:
             print("pista > ", flush=True)
@@ -596,18 +604,32 @@ def main():
     args = argparse.ArgumentParser()
     args.add_argument("--demo",action="store_true")
     args.add_argument("--destino",type=Path)
+    args.add_argument("--ronda",action="store_true",help="Ejecutar una ronda con el botón físico y salir")
     options = args.parse_args()
     root = options.destino or (Path.cwd()/"sesiones/demo" if options.demo else Path.home()/"pista-uvm/sesiones")
     folder = root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     print("Sesión:", folder, flush=True)
+    if options.ronda and not options.demo:
+        print("SESION RONDA", folder.name, flush=True)
     def interrupted(signum, frame):
         raise KeyboardInterrupt
     for name in ("SIGTERM","SIGHUP"):
         if hasattr(signal,name):
             signal.signal(getattr(signal,name),interrupted)
-    practice(folder,options.demo)
+    if options.ronda and not options.demo:
+        # El lanzador mantiene stdin abierto mientras supervisa la ronda.
+        def wait_for_disconnect():
+            os.read(sys.stdin.fileno(), 1)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        threading.Thread(target=wait_for_disconnect, daemon=True).start()
+    try:
+        return practice(folder,options.demo,ronda=options.ronda)
+    except KeyboardInterrupt:
+        print("Sesión interrumpida.", flush=True)
+        return 130
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

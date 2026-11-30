@@ -66,9 +66,13 @@ Después de perder Wi-Fi: comprobar visualmente la parada, reconectar al mismo r
 
 ## Ronda autónoma de varias piezas
 
-Para dar la salida con el botón físico de la MegaPi, escribir `ronda boton` y esperar el aviso **LISTO PARA PULSAR**. Mantener el botón del pin 4 presionado un segundo y soltarlo. La liberación inicia la ronda. Si pasan dos minutos sin una pulsación completa, la espera termina con el robot parado.
+1. Colocar el robot dentro de la salida, con ambos sensores sobre blanco limpio y la garra abierta. Despejar la pista y dejar un operador junto al interruptor.
+2. Hacer doble clic en **RONDA.cmd**. La PC conecta por SSH, copia los módulos de control y espera a que la MegaPi y la visión respondan.
+3. Al ver **LISTO PARA PULSAR**, mantener el botón del pin 4 presionado un segundo y soltarlo. La liberación inicia la ronda. Si pasan dos minutos sin una pulsación completa, la sesión se cierra con el robot parado.
 
-Abrir `PISTA.cmd` y escribir una sola orden, `ronda`. La Pi lee la configuración de visión instalada y la MegaPi aplica los tiempos y PWM de garra de su EEPROM. Iniciar con la garra abierta. La PC recibe la bitácora y observa la prueba por la cámara externa. El planificador trabaja con las imágenes de la cámara inclinada, dos TCS, P7, encoders y rumbo relativo. El origen del mapa es la posición de arranque. Blanco/blanco por sí solo no identifica un vértice.
+Al terminar, la PC guarda la consola, la bitácora de la Pi y el video externo disponible en `sesiones/pista-oficial/ronda-…/`. El video usa FFmpeg en el PATH y la cámara DirectShow **1080P Web Camera**. Desde PowerShell pueden usar `.\RONDA.cmd --sin-video`, `.\RONDA.cmd --camara "Nombre DirectShow"` o `.\RONDA.cmd --host pi@clc-wro-rm.local`. Ctrl+C solicita cancelar la sesión. Para la parada física inmediata, usar el interruptor.
+
+La ronda rápida conserva el respaldo de la configuración de visión y las lecturas iniciales de `estado` y `cal`. El respaldo binario de EEPROM y los mandos de calibración están disponibles en **PISTA.cmd**, donde también se puede lanzar la ronda con `ronda boton`. La Pi lee su configuración de visión instalada y la MegaPi aplica los tiempos y PWM de garra de su EEPROM. El planificador trabaja con las imágenes de la cámara inclinada, dos TCS, P7, encoders y rumbo relativo. El origen del mapa es la posición de arranque. Blanco/blanco por sí solo no identifica un vértice.
 
 La búsqueda recorre una cuadrícula odométrica provisional de 15 cm. Una pieza candidata debe verse sobre blanco. Antes del cierre se repiten la observación centrada y tres ecos concordantes entre 3 y 6 cm. Durante el traslado se vuelve a buscar su silueta entre las mordazas y se comprueba el eco. La salida al blanco se habilita durante la maniobra de salida y la retirada. El negro, una lectura inválida o la pérdida de datos de piso detienen la maniobra. Esta modalidad usa pulsos de 150 ms con inspección de la imagen frontal y del piso. La vista frontal y los TCS tienen puntos ciegos en los costados y la parte posterior.
 

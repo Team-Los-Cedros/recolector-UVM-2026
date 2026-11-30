@@ -3,11 +3,13 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from pista_uvm import Session, StraightTrial, measured_geometry
+from pista import run_round
+from pista_uvm import Session, StraightTrial, measured_geometry, practice
 
 
 def reading(side,color,conf=4):
@@ -56,6 +58,23 @@ class PracticeTests(unittest.TestCase):
             self.s.command("s 100")
         events = [json.loads(l) for l in self.s.journal.read_text(encoding="utf8").splitlines()]
         self.assertEqual([r["dato"] for r in events if r["evento"]=="TX" and r["dato"].startswith("m ")],["m 80 80 200"])
+
+    def test_ronda_directa_usa_boton_y_cierra_aunque_se_aborte(self):
+        for aborted in (False, True):
+            with self.subTest(aborted=aborted), tempfile.TemporaryDirectory() as folder:
+                with patch.object(Session, "command", return_value=False if aborted else None) as command:
+                    self.assertEqual(practice(Path(folder), True, ronda=True), int(aborted))
+                command.assert_called_once_with("ronda boton")
+                journal = (Path(folder) / "bitacora.jsonl").read_text(encoding="utf-8")
+                self.assertEqual(json.loads(journal)["evento"], "fin")
+
+    def test_lanzador_copia_solo_su_sesion_si_la_ronda_aborta(self):
+        folder = self.s.folder / "ronda"
+        command = [sys.executable, "-c", "print('SESION RONDA 20261129-220000-123456'); raise SystemExit(1)"]
+        with patch("pista.backup") as backup:
+            self.assertEqual(run_round(command, "pi", folder, None), 1)
+        backup.assert_called_once_with("pi", "20261129-220000-123456", folder)
+        self.assertIn("SESION RONDA", (folder / "consola.txt").read_text(encoding="utf-8"))
 
     def test_invalid_or_insufficient_budget(self):
         for cmd in ("margen nan 20 10 1","margen 10 20 10 1","margen 50 0 10 1","w 999"):

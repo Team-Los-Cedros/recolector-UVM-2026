@@ -4,7 +4,7 @@
 
 ## Qué se implementó
 
-Desde PowerShell, en la raíz del repositorio, abrir `.\PISTA.cmd` y escribir `ronda boton`. Esperar **LISTO PARA PULSAR**, avisar al operador **«Pulsa ahora el botón físico de arranque, mantenlo un segundo y suéltalo»** y esperar la pulsación y liberación del pin 4. El operador debe confirmar pista despejada y estar junto al interruptor antes de habilitar cada corrida. `auto` conserva la prueba recta. El lanzador copia los módulos de control a la Pi. La ronda usa los sensores a bordo. La cámara externa de Windows registra evidencia mediante DirectShow, dispositivo **1080P Web Camera**.
+Abrir **RONDA.cmd** y esperar **LISTO PARA PULSAR**. El operador debe confirmar pista despejada y estar junto al interruptor antes de dar la salida. Mantener el botón físico del pin 4 presionado un segundo y soltarlo. El lanzador copia los módulos de control a la Pi y guarda la bitácora de la corrida. Con FFmpeg disponible en Windows, también graba desde **1080P Web Camera** por DirectShow. **PISTA.cmd** sigue disponible para los mandos manuales y la prueba recta `auto`.
 
 El código principal está en [ronda_uvm.py](../herramientas/ronda_uvm.py). Incluye:
 - Salida desde color hacia blanco y exploración relativa por celdas de 15 cm.
@@ -36,5 +36,5 @@ El código principal está en [ronda_uvm.py](../herramientas/ronda_uvm.py). Incl
 ## Siguiente ensayo
 
 1. Leer `AGENTS.md` y confirmar en `1080P Web Camera` (DirectShow) que la pista está despejada (sin caja sobre el amarillo) y el robot bien centrado en blanco limpio dentro de la salida.
-2. Con confirmación del operador junto al interruptor, grabar video externo y lanzar `.\PISTA.cmd` → `ronda boton` (avisar solo tras **LISTO PARA PULSAR**).
+2. Con el operador junto al interruptor, abrir **RONDA.cmd** y dar la salida con el botón físico tras **LISTO PARA PULSAR**.
 3. Verificar primero la alineación fina sin oscilación sobre la pieza azul, luego cierre (`P7 <= 6 cm`), sujeción con máscara durante el giro con carga y finalmente la primera entrega real (pieza de pie y completamente dentro del triángulo azul). Contrastar el contador con el video externo.
