@@ -52,7 +52,7 @@ class View:
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5,5),np.uint8))
             for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]:
                 x, y, bw, bh = cv2.boundingRect(c)
-                if not (12 <= bw <= 205 and 12 <= bh <= 215 and .44 < bw/bh < 2.0):
+                if not (24 <= bw <= 205 and 24 <= bh <= 215 and .44 < bw/bh < 2.0):
                     continue
                 if x < 2 or x+bw >= w-1 or y < 2 or cv2.contourArea(c) < .34*bw*bh:
                     continue
@@ -74,10 +74,17 @@ class View:
                     self.objects.append((name, x, y, bw, bh))
         self.objects.sort(key=lambda o: o[2]+o[4], reverse=True)
         # La franja termina antes de los dedos y cubre el ancho visible del paso.
+        # Excluye zonas cromáticas saturadas (verde/azul/rojo) para no confundir un
+        # triángulo sombreado con el marco negro.
         band = frame[:222, 12:628]
-        dark = (np.max(band, axis=2) < 65).astype(np.uint8)
-        self.edge = any(cv2.boundingRect(c)[2] > 65 or cv2.boundingRect(c)[3] > 85
-                        for c in cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2])
+        band_hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+        dark = ((np.max(band, axis=2) < 65) & (band_hsv[:, :, 1] < 85)
+                & (self.map[:222, 12:628] == 0)).astype(np.uint8)
+        self.edge = any(
+            (cv2.boundingRect(c)[2] > 65 and cv2.boundingRect(c)[3] >= 5)
+            or (cv2.boundingRect(c)[3] > 85 and cv2.boundingRect(c)[2] >= 5)
+            for c in cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+        )
         self.sectors = []
         for x in (30, 230, 430):
             tile = self.map[18:130, x:x+180]
@@ -95,22 +102,38 @@ class View:
 
     def held(self, template):
         """Localiza textura de la pieza incluso sobre un triángulo del mismo tono."""
-        return self.match(template, self.frame[155:, 185:450], 185, 155)
+        return self.match(template, self.frame[115:, 185:450], 185, 115, scales=(.85, 1., 1.15))
 
     @staticmethod
-    def match(template, roi, ox, oy):
+    def match(template, roi, ox, oy, scales=(.45, .55, .7, .85, 1., 1.15)):
+        mask = None
+        if isinstance(template, tuple):
+            template, mask = template
         best = None
         small = cv2.resize(roi,None,fx=.5,fy=.5,interpolation=cv2.INTER_AREA)
-        for scale in (.55, .7, .85, 1., 1.15):
+        for scale in scales:
             t = cv2.resize(template, None, fx=scale/2, fy=scale/2, interpolation=cv2.INTER_AREA)
+            m = None if mask is None else cv2.resize(mask, None, fx=scale/2, fy=scale/2, interpolation=cv2.INTER_NEAREST)
             h, w = t.shape[:2]
             if h > small.shape[0] or w > small.shape[1]:
                 continue
-            score = cv2.matchTemplate(small, t, cv2.TM_CCOEFF_NORMED)
+            if m is not None and np.count_nonzero(m) < 25:
+                continue
+            score = cv2.matchTemplate(small, t, cv2.TM_CCOEFF_NORMED, mask=m)
+            if m is not None:
+                score = np.where(np.isfinite(score) & (score <= 1.001), score, -1.0)
             _, quality, _, (x,y) = cv2.minMaxLoc(score)
-            if quality >= .76 and (best is None or quality > best[0]):
+            if not math.isfinite(quality):
+                continue
+            threshold = .72 if m is not None else .76
+            if quality >= threshold and (best is None or quality > best[0]):
                 patch = small[y:y+h,x:x+w]
-                if cv2.absdiff(patch,t).mean(axis=(0,1)).max() <= 50:
+                if m is not None:
+                    sel = m > 0
+                    diff = float(np.abs(patch[sel].astype(np.float32)-t[sel].astype(np.float32)).mean(axis=0).max())
+                else:
+                    diff = float(cv2.absdiff(patch,t).mean(axis=(0,1)).max())
+                if diff <= 50:
                     best = quality, 2*x+ox, 2*y+oy, 2*w, 2*h
         return best
 
@@ -160,10 +183,18 @@ class Round:
             if ahead and not view.edge:
                 key = self.cell(self.lookahead)
                 self.ground[key] = ahead
-                if ahead == "blanco" and not view.objects:
-                    self.searched.add(key)
             if floor == ("blanco","blanco") and not view.objects:
                 self.searched.add(self.cell())
+        elif not view.edge:
+            # Con carga, la ventana próxima queda ocupada por la pieza;
+            # los sectores superiores siguen mapeando zonas de color del horizonte.
+            for sector, offset in zip(view.sectors, (-35, 0, 35)):
+                if sector in PIECES:
+                    heading = math.radians(self.angle + offset)
+                    key = (round((self.x + 24*math.sin(heading))/15),
+                           round((self.y + 24*math.cos(heading))/15))
+                    if self.ground.get(key) != "blanco":
+                        self.ground[key] = sector
 
     def waypoint(self, color=None):
         """BFS por blanco conocido hasta la frontera más cercana o el destino."""
@@ -192,7 +223,7 @@ class Round:
     def steer(self, point):
         bearing = math.degrees(math.atan2(15*point[0]-self.x,15*point[1]-self.y))
         error = (bearing-self.angle+180)%360-180
-        return ("d" if error>0 else "a") if abs(error)>18 else "w"
+        return ("d" if error>0 else "a") if abs(error)>12 else "w"
 
     def view(self):
         # El servidor espera hasta 2,5 s antes de devolver una foto en caché.
@@ -264,7 +295,7 @@ class Round:
             time.sleep(.15)
         raise ValueError("Terminó la espera del botón.")
 
-    def pulse(self, action, view, allowed=SURFACE, exiting=False):
+    def pulse(self, action, view, allowed=SURFACE, exiting=False, fine=False, ms=None):
         self.check_time()
         if action == "s":
             if not self.trail or self.trail[-1] != "w":
@@ -273,26 +304,36 @@ class Round:
             raise ValueError("Marco u horizonte de piso incierto en el barrido próximo.")
         if self.templates is not None:
             self.check_load(view)
-        speeds = {"w": (80,80), "s": (-80,-80), "a": (-80,80), "d": (80,-80)}
+        # Verificado en pista UVM (21 y 29 nov) y prueba_wwl8_opt (TRIM_MOTOR_IZQ=0.938):
+        # SLOT1 (izq) gira ~6% más rápido; m -l r gira horario (+d) y m l -r antihorario (-a).
+        if fine:
+            speeds = {"w": (75,80), "s": (-75,-80), "a": (75,-80), "d": (-75,80)}
+            ms = ms or 140
+        else:
+            speeds = {"w": (90,96), "s": (-80,-85), "a": (86,-92), "d": (-86,92)}
+            ms = ms or {"w": 240, "s": 200, "a": 220, "d": 220}[action]
         l,r = speeds[action]
-        ms = 150
         lines = self.s.drive(f"m {l} {r} {ms}", ms, allowed, round_guard=True, exiting=exiting)
         wheels, angle, errors = self.state(lines)
         delta = [n-o for n,o in zip(wheels,self.wheels)]
-        if any(not math.isfinite(d) or abs(d)>100 or d*pwm<=0 for d,pwm in zip(delta,(l,r))):
+        max_deg = max(100, ms * .7)
+        if any(not math.isfinite(d) or abs(d)>max_deg or d*pwm<=0 for d,pwm in zip(delta,(l,r))):
             raise ValueError("Encoder inmóvil, contrario al mando o salto excesivo en el pulso.")
-        # Ensayo de 90° del chasis UVM: -317/+317 grados de rueda.
-        wheel_turn = (delta[0]-delta[1])*90/634
+        # Ensayo de 90° horario del chasis UVM: izq=-317° / der=+317° (delta[1]-delta[0]=+634°).
+        wheel_turn = (delta[1]-delta[0])*90/634
         turning = action in ("a","d")
         if not turning and abs(wheel_turn)>12:
             raise ValueError("Los encoders indican una desviación excesiva en recta.")
         turn = wheel_turn
         source = "encoders"
-        if angle is not None and self.last_gyro is not None and errors == self.errors:
-            measured = (angle-self.last_gyro+180)%360-180
-            if (abs(measured-wheel_turn)<=4
-                    and (not turning or measured*wheel_turn>0 and abs(measured)>.2)
-                    and (turning or abs(measured)<=12)):
+        if (angle is not None and self.last_gyro is not None
+                and errors is not None and self.errors is not None
+                and 0 <= errors - self.errors <= 25):
+            # MPU6050 en el chasis: +rumbo = antihorario, -rumbo = horario (+angle).
+            measured = -((angle-self.last_gyro+180)%360-180)
+            if (abs(measured-wheel_turn)<=8
+                    and (not turning or (measured*wheel_turn>0 and abs(measured)>.2))
+                    and (turning or abs(measured)<=15)):
                 turn = measured
                 source = "giroscopio"
         self.last_gyro, self.errors = angle, errors
@@ -333,7 +374,7 @@ class Round:
                 break
             if distance > 8:
                 raise ValueError("Pieza en las mordazas pero eco lejano.")
-            self.pulse("w", view, ("blanco",))
+            self.pulse("w", view, ("blanco",), fine=True)
             view = self.view()
             candidates = [o for o in view.objects if o[0] == obj[0]
                           and abs(o[1]+o[3]/2-view.cx) <= 20
@@ -363,9 +404,23 @@ class Round:
         template = fresh.frame[y:y+h,x:x+w].copy()
         if template.std(axis=(0,1)).max() < 10:
             raise ValueError("Pieza sin textura suficiente para verificar sujeción.")
+        raw_mask = (fresh.map[y:y+h,x:x+w] == SURFACE.index(color)+1).astype(np.uint8) * 255
+        eroded = cv2.erode(raw_mask, np.ones((7,7), np.uint8))
+        use_mask = (np.count_nonzero(eroded) >= 200
+                    and float(template[eroded > 0].std(axis=0).max()) >= 6)
         self.jaw("gc",self.close_ms)
-        self.templates = template
+        self.templates = (template, eroded) if use_mask else template
         self.check_load(self.view())
+
+    def ready_to_release(self, view, color):
+        if view.edge or view.sectors[1] != color or self.trail[-2:] != ["w","w"]:
+            return False
+        match = view.held(self.templates)
+        if not match:
+            return False
+        _, x,y,w,h = match
+        strip = view.map[max(0,y-12):y,max(0,x-10):x+w+10]
+        return bool(strip.size) and float(np.mean(strip == SURFACE.index(color)+1)) >= .9
 
     def release(self, color):
         if self.floor() != (color,color):
@@ -382,12 +437,23 @@ class Round:
             raise ValueError("La zona no cubre el espacio de suelta.")
         self.jaw("ga", self.open_ms)
         template, self.templates = self.templates, None
+        prev_trail = len(self.trail)
         for _ in range(2):
             self.pulse("s",self.view(),("blanco",color),exiting=True)
-        for _ in range(2):
+        verified = 0
+        extra = 0
+        while verified < 2:
             after = self.view()
-            if self.echo()<=6 or not after.deposited(template,color,base):
-                raise ValueError("Suelta sin verificar. Revisar la pieza en el video.")
+            if self.echo() > 6 and after.deposited(template,color,base):
+                verified += 1
+                continue
+            if (verified == 0 and extra < 6 and len(self.trail) < prev_trail
+                    and self.trail and self.trail[-1] == "w"):
+                prev_trail = len(self.trail)
+                self.pulse("s",after,("blanco",color),exiting=True)
+                extra += 1
+                continue
+            raise ValueError("Suelta sin verificar. Revisar la pieza en el video.")
         path = self.s.folder/f"entrega-{color}-{self.counts[color]+1}.jpg"
         if not cv2.imwrite(str(path), after.frame):
             raise OSError("No se pudo guardar la foto de la suelta.")
@@ -419,7 +485,7 @@ class Round:
         self.deadline = time.monotonic()+300
         state = self.s.send("estado")
         self.wheels,self.last_gyro,self.errors = self.state(state)
-        self.angle = self.last_gyro or 0.
+        self.angle = -self.last_gyro if self.last_gyro is not None else 0.
         jaw = next((re.search(r"abrir pwm=\d+ ms=(\d+)\s+cerrar pwm=\d+ ms=(\d+)",line)
                     for line in state if line.startswith("# Garra: SLOT3")),None)
         if not jaw:
@@ -444,6 +510,9 @@ class Round:
                            "objetos":v.objects,"marco":v.edge,"carga":color})
                 if self.templates is not None:
                     if floor == (color,color):
+                        if not self.ready_to_release(v, color) and not v.edge and v.sectors[1] == color:
+                            self.pulse("w", v, ("blanco", color), fine=True)
+                            continue
                         self.release(color)
                         color = None
                         continue
@@ -454,6 +523,13 @@ class Round:
                         action = self.steer(point) if point else self.explore(v,("blanco",))
                         if action=="w" and v.sectors[1] not in ("blanco",color):
                             action = self.explore(v,("blanco",))
+                    if action == "w":
+                        blockers = [o for o in v.objects
+                                    if (o[2]+o[4] < 255 or o[0] != color or abs(o[1]+o[3]/2-v.cx) > 40)
+                                    and o[2]+o[4] >= 165 and 160 <= o[1]+o[3]/2 <= 480]
+                        if blockers:
+                            obs = blockers[0]
+                            action = "d" if obs[1]+obs[3]/2 <= v.cx else "a"
                     self.pulse(action,v,("blanco",color))
                 elif floor != ("blanco","blanco"):
                     if exit_angle is None:
@@ -479,7 +555,11 @@ class Round:
                         action = ("d" if error>0 else "a") if abs(error)>20 else "w"
                         if action=="w" and self.echo(path=True)<=6:
                             raise ValueError("Obstáculo próximo sin entrada confirmada.")
-                        self.pulse(action,v,("blanco",))
+                        if action in ("a", "d"):
+                            turn_ms = 100 if abs(error) <= 75 else (140 if abs(error) <= 165 else None)
+                            self.pulse(action, v, ("blanco",), fine=(turn_ms is not None), ms=turn_ms)
+                        else:
+                            self.pulse(action, v, ("blanco",), fine=(y+h >= 195))
                 else:
                     exit_angle = None
                     if travelled < 12 and v.sectors[1]=="blanco":

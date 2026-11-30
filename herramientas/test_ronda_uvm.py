@@ -51,18 +51,57 @@ class RondaTests(unittest.TestCase):
 
     def test_rumbo_continua_con_gyro_intermitente_y_recuperado(self):
         r = self.r
-        r.wheels, r.last_gyro, r.errors = (0,0), .05, 0
+        r.wheels, r.last_gyro, r.errors = (0,0), -.24, 0
         states = [
-            ["# Encoders: izq=23.5 der=19.6","# Giroscopio: OK rumbo=1.52 errores=3"],
-            ["# Encoders: izq=43.5 der=-0.4","# Giroscopio: NO"],
-            ["# Encoders: izq=63.5 der=-20.4","# Giroscopio: OK rumbo=120.0 errores=3"],
-            ["# Encoders: izq=83.5 der=-40.4","# Giroscopio: OK rumbo=126.0 errores=3"],
+            # Recta real (29 nov): dL=26.4, dR=20.5, gyro +1.86 (+2.10 CCW => -2.10 horario), dErr=8.
+            ["# Encoders: izq=26.4 der=20.5","# Giroscopio: OK rumbo=1.86 errores=8"],
+            # Giro horario ('d' -> m -80 80) sin gyro: respaldo por encoders.
+            ["# Encoders: izq=-5.9 der=47.9","# Giroscopio: NO"],
+            # Giro horario ('d') con gyro reapareciendo tras ausencia: usa encoders sin salto.
+            ["# Encoders: izq=-38.2 der=75.3","# Giroscopio: OK rumbo=-120.0 errores=8"],
+            # Giro horario ('d') con gyro sano (dErr=4 <= 20, -7.5° gyro => +7.5° horario).
+            ["# Encoders: izq=-70.5 der=102.7","# Giroscopio: OK rumbo=-127.5 errores=12"],
+            # Giro horario ('d') con ráfaga excesiva de errores (dErr=30 > 25): vuelve a encoders.
+            ["# Encoders: izq=-102.8 der=130.1","# Giroscopio: OK rumbo=-135.0 errores=42"],
         ]
         self.s.drive = Mock(side_effect=states)
-        for action in ("w","d","d","d"):
+        for action in ("w","d","d","d","d"):
             r.pulse(action,scene())
-        self.assertAlmostEqual(r.angle,(3.9+80)*90/634+6)
-        self.assertEqual(r.state(states[1]),((43.5,-.4),None,None))
+        # Verifica signo físico y trim 0.938 de motores: 'd' envía m -86 92 220.
+        self.assertEqual(self.s.drive.call_args_list[1].args[0], "m -86 92 220")
+        expected = -2.10 + (3 * 59.7 * 90 / 634) + 7.5
+        self.assertAlmostEqual(r.angle, expected, places=3)
+        self.assertEqual(r.state(states[1]),((-5.9,47.9),None,None))
+
+    def test_carga_con_mascara_resiste_fondo_y_vecino_y_rechaza_color_erroneo(self):
+        # Simula sombreado suave real sobre la pieza azul para activar máscara interior.
+        base = scene(piece="azul")
+        _, x, y, w, h = base.objects[0]
+        gy, gx = np.mgrid[0:h, 0:w]
+        shade = ((gy / h - .5) * 70 + (gx / w - .5) * 40).astype(np.int16)[..., None]
+        frame = base.frame.copy()
+        patch = np.clip(frame[y:y+h, x:x+w].astype(np.int16) + shade, 0, 255).astype(np.uint8)
+        frame[y:y+h, x:x+w] = patch
+        v0 = View(frame, CFG)
+        _, x, y, w, h = v0.objects[0]
+        raw_mask = (v0.map[y:y+h, x:x+w] == 5).astype(np.uint8) * 255
+        mask = cv2.erode(raw_mask, np.ones((7,7), np.uint8))
+        tmpl = (frame[y:y+h, x:x+w].copy(), mask)
+        # Cambia el fondo a azul (triángulo destino) y añade pieza amarilla vecina detrás.
+        dest = frame.copy()
+        dest[v0.map == 1] = (180, 60, 25)
+        cv2.rectangle(dest, (235, 170), (294, 235), BGR["amarillo"], -1)
+        self.assertIsNotNone(View(dest, CFG).held(tmpl))
+        # Rechaza piso azul vacío y pieza de otro color.
+        self.assertIsNone(scene("azul").held(tmpl))
+        self.assertIsNone(scene(piece="rojo").held(tmpl))
+
+    def test_mapea_horizonte_con_carga_para_no_rebotar_en_zona_incorrecta(self):
+        self.r.templates = np.zeros((20,20,3), np.uint8)
+        v = Mock(edge=False, sectors=["blanco", "rojo", "blanco"])
+        self.r.survey(("blanco","blanco"), v)
+        self.assertEqual(self.r.ground.get((0,2)), "rojo")
+        self.assertNotEqual(self.r.waypoint("azul"), (0,2))
 
     def test_gyro_ausente_no_oculta_encoder_detenido(self):
         self.r.wheels = (0,0)
@@ -126,6 +165,24 @@ class RondaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Marco"):
             self.r.pulse("w",view)
         self.s.drive.assert_not_called()
+
+    def test_triangulo_verde_oscuro_no_dispara_falso_marco(self):
+        image = scene().frame
+        image[:120, :260] = (5, 58, 4)  # Verde saturado sombreado como en Corrida 2.
+        view = View(image, CFG)
+        self.assertFalse(view.edge)
+
+    def test_alineacion_con_pieza_usa_giro_fino_sin_sobrepaso(self):
+        # Reproduce el error lateral de +92..+105 px de la Corrida 3: debe usar giro fino (140 ms).
+        self.r.wheels, self.r.last_gyro, self.r.errors = (0, 0), 0.0, 0
+        self.s.drive = Mock(side_effect=[
+            ["# Encoders: izq=-18.0 der=18.0", "# Giroscopio: OK rumbo=-4.5 errores=2"],
+            ["# Encoders: izq=-30.0 der=30.0", "# Giroscopio: OK rumbo=-7.5 errores=3"],
+        ])
+        self.r.pulse("d", scene(), ("blanco",), fine=True, ms=140)
+        self.r.pulse("d", scene(), ("blanco",), fine=True, ms=100)
+        self.assertEqual(self.s.drive.call_args_list[0].args[0], "m -75 80 140")
+        self.assertEqual(self.s.drive.call_args_list[1].args[0], "m -75 80 100")
 
     def test_no_confunde_otra_pieza_con_la_carga(self):
         a = scene(piece="azul")
